@@ -21,6 +21,7 @@ const open = (url) => call("open_url", { url }).catch((e) => toast(e.text || "Н
 const copy = (text, say) => navigator.clipboard.writeText(text).then(() => toast(say), () => toast("Не получилось скопировать"));
 
 // ---------- Окно и переходы ----------
+win.onResized(async () => Scene.minimized(await win.isMinimized()));
 $("win-min").onclick = () => win.minimize();
 let sure = 0;
 $("win-close").onclick = () => {

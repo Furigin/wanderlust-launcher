@@ -28,5 +28,5 @@ const api = {
     emit("spawned"); await wait(7000); emit("game-exited", null);
   },
 };
-window.__TAURI__ = { core: { invoke: async (n, a = {}) => { await wait(20); return api[n] ? api[n](a) : null; } }, event: { listen: (n, f) => { (ears[n] ||= []).push(f); } }, window: { getCurrentWindow: () => ({ minimize() {}, close() {} }) } };
+window.__TAURI__ = { core: { invoke: async (n, a = {}) => { await wait(20); return api[n] ? api[n](a) : null; } }, event: { listen: (n, f) => { (ears[n] ||= []).push(f); } }, window: { getCurrentWindow: () => ({ minimize() {}, close() {}, onResized() {}, isMinimized: async () => false }) } };
 }

@@ -570,9 +570,14 @@ const start = async (canvas, { onProgress = () => {} } = {}) => {
   if (api.wantScene && SCENES[api.wantScene]) where = api.wantScene; api.path(api.want || 0, true);
   if (!calm) {                                                    // меряем видеокарту на трёх кадрах и сразу берём подходящее качество
     const px = new Uint8Array(4), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    level = 1; draw(0); draw(0); sync(); const t = performance.now(); for (let i = 0; i < 4; i++) draw(.001); sync(); const ms = (performance.now() - t) / 4;
+    const measure = () => { level = 1; draw(0); draw(0); sync(); const t = performance.now(); for (let i = 0; i < 4; i++) draw(.001); sync(); return (performance.now() - t) / 4; };
+    // Лаунчер не должен занимать видеокарту целиком: кадр готовится за 11 мс из 16, не дольше. На сайте планка другая
+    const pick = (ms) => ms < 5 ? 0 : ms < 11 ? 1 : ms < 15 ? 2 : ms < 24 ? 3 : 4;
+    const ms = measure();
     if (ms > 60) { ears.abort(); gl.getExtension("WEBGL_lose_context")?.loseContext(); return false; }       // видеокарты по сути нет
-    level = ms < 7 && !phone ? 0 : ms < 15 ? 1 : ms < 21 ? 2 : ms < 34 ? 3 : 4; time = 0; api.ms = ms;
+    best = level = pick(ms); time = 0; api.ms = ms;
+    // Пока окно открывалось, компьютеру было не до нас. Через пару секунд меряем ещё раз, начисто
+    setTimeout(() => { if (failed || off_ || dive) return; const at = time; api.ms = Math.min(ms, measure()); best = level = pick(api.ms); time = at; settle = 0; }, 2500);
   }
   draw(0);
   if (calm) addEventListener("resize", () => draw(0), { signal: ears.signal }); else requestAnimationFrame((t) => { last = t; requestAnimationFrame(loop); });

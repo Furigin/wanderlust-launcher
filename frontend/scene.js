@@ -1,7 +1,7 @@
 // Включает и выключает живой остров (world/engine.js). Правила простые:
 //   - пока мир грузится и если видеокарта не тянет, видна готовая картинка из img/
 //   - окно свёрнуто, скрыто или идёт игра: мир не рисуется, при запуске игры выключается совсем и отдаёт память
-//   - окно не в фокусе: рисуем вдвое реже
+//   - окно не в фокусе: рисуем вдвое реже, потом замираем
 const Scene = (() => {
   const box = document.getElementById("scene-box"), still = document.getElementById("still");
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -14,13 +14,22 @@ const Scene = (() => {
   const picture = () => { still.style.backgroundImage = `url(img/scene-${at === "home" ? "home-" + hour : at}.webp)`; };
   picture();
 
-  const rate = () => { World.cap = document.hasFocus() ? 60 : 30; };
+  // В фокусе 60 кадров. Нет: 30, а через полминуты картинка замирает (во время установки камера летит дальше, но реже)
+  let small = false, idle = 0;
+  const rate = () => {
+    clearTimeout(idle);
+    const front = document.hasFocus();
+    World.cap = front ? 60 : 30; World.pause(small);
+    if (!front) idle = setTimeout(() => { if (document.body.dataset.mode === "work") World.cap = 15; else World.pause(true); }, 30000);
+  };
   addEventListener("focus", rate); addEventListener("blur", rate);
   const give = (why) => { dead = why; api.stop(); api.onGive(why); };       // сдаёмся: остаётся картинка
   World.onSlow = () => give("slow");
 
   const api = {
     hour, onGive() {},
+    // Окно свернули или развернули. Сам WebView2 этого не замечает и рисует дальше, поэтому говорит app.js
+    minimized(v) { small = v; rate(); },
     get live() { return on; }, get reason() { return dead; },
     async start() {
       if (on || busy || dead) return;
