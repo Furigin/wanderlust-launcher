@@ -3,6 +3,7 @@
 {
 const q = new URLSearchParams(location.search), has = (k) => q.has(k), wait = (ms) => new Promise((r) => setTimeout(r, ms)), ears = {};
 const emit = (n, payload) => (ears[n] || []).forEach((f) => f({ payload }));
+window.mockEmit = emit;            // чтобы слать события руками из консоли
 let stop = false;
 const mods = [["Iris", "Шейдеры: вода, тени и мягкий свет. На слабой видеокарте лучше не включать.", 2751198, ["s"], []], ["Sodium", "Поднимает FPS. Включай первым.", 1128681, [], ["i"], "s"], ["Xaero's Minimap", "Карта в углу экрана.", 2170951, [], []], ["Better Clouds", "Объёмные облака вместо плоских.", 1432123, ["l"], []], ["AppleSkin", "Показывает, насколько еда насытит.", 80690, [], []], ["AmbientSounds", "Звуки природы: ветер, птицы, прибой.", 84813650, [], []], ["Punchy", "Живее анимация удара.", 2048989, [], []], ["Wakes", "След на воде за лодкой.", 196129, [], []], ["Chat Heads", "Голова игрока рядом с сообщением в чате.", 97481, [], []]]
   .map(([name, description, size_bytes, requires, needed_by, id]) => ({ id: id || name[0].toLowerCase() + name.length, name, description, size_bytes, requires, needed_by, default_value: false, hidden: false }));
