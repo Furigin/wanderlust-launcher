@@ -21,7 +21,10 @@ const open = (url) => call("open_url", { url }).catch((e) => toast(e.text || "Н
 const copy = (text, say) => navigator.clipboard.writeText(text).then(() => toast(say), () => toast("Не получилось скопировать"));
 
 // ---------- Окно и переходы ----------
-win.onResized(async () => Scene.minimized(await win.isMinimized()));
+// Свернули или развернули. Спрашиваем ещё раз чуть позже: в самый момент события окно отвечает по-старому
+const checkMin = async () => Scene.minimized(await win.isMinimized());
+win.onResized(() => { checkMin(); setTimeout(checkMin, 250); });
+win.onFocusChanged(checkMin);
 $("win-min").onclick = () => win.minimize();
 let sure = 0;
 $("win-close").onclick = () => {
@@ -180,10 +183,10 @@ const showMods = () => {
   const list = MODS.filter((m) => !m.hidden).sort((a, b) => a.name.localeCompare(b.name, "ru")), q = $("mods-q").value.trim().toLowerCase();
   $("mods-find").hidden = list.length < 8;
   const show = list.filter((m) => (m.name + m.description).toLowerCase().includes(q)), name = (id) => MODS.find((x) => x.id === id && !x.hidden)?.name;
-  const line = () => { const w = MODS.filter(isOn), n = w.filter((m) => !m.hidden).length, b = w.reduce((s, m) => s + (m.size_bytes || 0), 0); $("mods-line").textContent = n ? `Включено ${n}, это ${size(b)}. Скачаю при следующем запуске.` : "Они не обязательны, на сервер пустит и без них."; };
+  const line = () => { const w = MODS.filter(isOn), n = w.filter((m) => !m.hidden).length, b = w.reduce((s, m) => s + (m.checkMinbytes || 0), 0); $("mods-line").textContent = n ? `Включено ${n}, это ${size(b)}. Скачаю при следующем запуске.` : "Они не обязательны, на сервер пустит и без них."; };
   line();
   $("mods").innerHTML = show.map((m) => `<label class="mod">${m.icon_url ? `<img src="${esc(m.icon_url)}" alt="" loading="lazy">` : `<span class="no">${esc(m.name[0])}</span>`}
-    <div><b>${esc(m.name)}<span>${m.size_bytes ? size(m.size_bytes) : ""}</span></b><p>${esc(m.description)}</p></div><input type="checkbox" class="flip" data-id="${esc(m.id)}" ${isOn(m) ? "checked" : ""} aria-label="${esc(m.name)}"></label>`).join("") || `<p class="lead">Такого мода здесь нет.</p>`;
+    <div><b>${esc(m.name)}<span>${m.checkMinbytes ? size(m.checkMinbytes) : ""}</span></b><p>${esc(m.description)}</p></div><input type="checkbox" class="flip" data-id="${esc(m.id)}" ${isOn(m) ? "checked" : ""} aria-label="${esc(m.name)}"></label>`).join("") || `<p class="lead">Такого мода здесь нет.</p>`;
   for (const i of $("mods").querySelectorAll("img")) i.onerror = () => { const s = document.createElement("span"); s.className = "no"; s.textContent = i.parentNode.querySelector("b").textContent[0]; i.replaceWith(s); };
   for (const i of $("mods").querySelectorAll(".flip")) i.onchange = () => {
     const also = setMod(MODS.find((m) => m.id === i.dataset.id), i.checked).map(name).filter(Boolean);

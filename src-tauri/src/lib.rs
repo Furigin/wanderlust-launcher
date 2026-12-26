@@ -286,7 +286,12 @@ fn move_all(now: &AppPaths, mut to: PathBuf, progress: &progress::Progress) -> a
     if paths::DATA_DIRS.iter().any(|d| to.join(d).exists()) {
         return Err(stay("Там уже лежит какая-то игра Wanderlust."));
     }
-    AppPaths::at(now.root.clone(), to.clone()).java_safe()?;
+    if !paths::java_reads(&to) {
+        return Err(Trouble::path(&to).into());
+    }
+    if std::fs::create_dir_all(&to).is_err() {
+        return Err(stay("Такой папки нет или в неё нельзя писать."));
+    }
 
     let mut list = Vec::new();
     for d in paths::DATA_DIRS {
@@ -309,6 +314,7 @@ fn move_all(now: &AppPaths, mut to: PathBuf, progress: &progress::Progress) -> a
             progress.bytes(done, total);
         }
         let mut set = settings::load(now);
+        // В корне игра лежит и без настройки. Но если корень Java не читает, он тут и не окажется
         set.data_dir = if to == now.root { String::new() } else { to.display().to_string() };
         settings::save(now, &set)
     };
@@ -464,8 +470,9 @@ async fn prepare_and_start(app: &AppHandle, id: &str, nick: &str) -> anyhow::Res
         return Err(Trouble::new("busy", "Игра уже идёт", "Закрой её и попробуй снова.", &["retry"]).into());
     }
     let (man, ver, paths) = find(id).await?;
-    // Java должна понимать пути, см. paths.rs
-    let paths = paths.app.java_safe()?.pack(&ver.id, ver.java.major);
+    if !paths::java_reads(&paths.app.data) {
+        return Err(Trouble::path(&paths.app.data).into());
+    }
 
     // До всех загрузок: незачем качать гигабайт, чтобы узнать, что не пустят. Подробности только в журнал
     let found = cheats::scan(&paths.game_dir, &man.anticheat.blocklist);

@@ -8,7 +8,7 @@
 Управление на ходу (открыть адрес в браузере):
     /do?cut=N        рвать каждый ответ после N байт (0: не рвать)    /do?down=1   не отвечать совсем
     /do?slow=N       отдавать не быстрее N КБ в секунду               /do?drop=имя убрать мод из пака
-    /do?exe=путь&v=1.2.3   предложить новую версию лаунчера
+    /do?exe=путь&v=1.2.3   предложить новую версию лаунчера (&sha=00: с неверной суммой)
     /log             что запрашивали
 """
 import hashlib, http.server, json, pathlib, sys, time, urllib.parse
@@ -42,7 +42,7 @@ class H(http.server.BaseHTTPRequestHandler):
             q = dict(urllib.parse.parse_qsl(u.query))
             for k in OPT: OPT[k] = int(q.get(k, OPT[k]))
             if "drop" in q: MODS.pop(q["drop"], None)
-            if "exe" in q: EXE.update(version=q["v"], url=BASE + "/launcher.exe", sha256=sha(pathlib.Path(q["exe"]).read_bytes()), path=q["exe"])
+            if "exe" in q: EXE.update(version=q["v"], url=BASE + "/launcher.exe", sha256=q.get("sha") or sha(pathlib.Path(q["exe"]).read_bytes()), path=q["exe"])
             return self.reply(json.dumps(OPT).encode())
         if u.path == "/log": return self.reply("\n".join(LOG).encode())
         if OPT["down"]: self.connection.close(); return

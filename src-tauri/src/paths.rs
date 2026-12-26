@@ -43,7 +43,8 @@ impl AppPaths {
     pub fn new() -> Result<Self> {
         let root = root()?;
         let chosen = crate::settings::data_dir(&root.join("launcher.json"));
-        Ok(Self::at(root.clone(), chosen.unwrap_or(root)))
+        let data = chosen.unwrap_or_else(|| if java_reads(&root) { root.clone() } else { plain_place() });
+        Ok(Self::at(root, data))
     }
 
     pub fn at(root: PathBuf, data: PathBuf) -> Self {
@@ -72,19 +73,18 @@ impl AppPaths {
         }
         Ok(())
     }
-
-    /// Те же пути, но понятные Java. Она читает командную строку в старой кодировке Windows, и папка вроде
-    /// «C:\Users\Гога» на английской системе превращается в вопросики. Тогда берём короткое имя (C:\Users\7A3F~1).
-    pub fn java_safe(self) -> Result<Self> {
-        let Some(data) = java_safe_path(&self.data) else {
-            return Err(crate::trouble::Trouble::path(&self.data).into());
-        };
-        Ok(Self::at(self.root, data))
-    }
 }
 
+/// Папка с простым именем для тех, у кого имя пользователя Java не прочитает
+fn plain_place() -> PathBuf {
+    PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into())).join(PROJECT_DIR_NAME)
+}
+
+/// Прочитает ли Java этот путь. Она понимает только буквы из старой кодировки Windows: на русской системе русские
+/// и английские, на английской одни английские. Папка «C:\Users\Гога» на английской Windows превращается в вопросики.
+/// Короткие имена (C:\Users\7A3F~1) не спасают: Java сама разворачивает их обратно, проверено.
 #[cfg(windows)]
-fn fits_ansi(path: &Path) -> bool {
+pub fn java_reads(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Globalization::{WideCharToMultiByte, CP_ACP, WC_NO_BEST_FIT_CHARS};
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -100,27 +100,9 @@ fn fits_ansi(path: &Path) -> bool {
     n > 0 && lost == 0
 }
 
-#[cfg(windows)]
-fn java_safe_path(path: &Path) -> Option<PathBuf> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    if fits_ansi(path) {
-        return Some(path.to_path_buf());
-    }
-    std::fs::create_dir_all(path).ok()?;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: строка кончается нулём, размер буфера передан
-    let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 || n >= buf.len() {
-        return None;
-    }
-    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
-    fits_ansi(&short).then_some(short)
-}
-
 #[cfg(not(windows))]
-fn java_safe_path(path: &Path) -> Option<PathBuf> {
-    Some(path.to_path_buf())
+pub fn java_reads(_: &Path) -> bool {
+    true
 }
 
 #[cfg(all(test, windows))]
@@ -128,19 +110,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_paths_stay_as_they_are() {
-        let p = Path::new(r"C:\Games\Wanderlust");
-        assert_eq!(java_safe_path(p).unwrap(), p);
-    }
-
-    #[test]
-    fn foreign_letters_become_short_name_or_refusal() {
-        // Грузинских букв нет ни в русской, ни в английской кодировке Windows
-        let dir = std::env::temp_dir().join("wl-თამაში тест");
-        match java_safe_path(&dir) {
-            Some(p) => assert!(fits_ansi(&p) && p.is_dir()),
-            None => {} // короткие имена на диске выключены: лаунчер попросит другую папку
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+    fn letters_java_can_read() {
+        assert!(java_reads(Path::new(r"C:\Games\Wanderlust 2")));
+        // Грузинских и японских букв нет ни в русской, ни в английской кодировке
+        assert!(!java_reads(Path::new(r"C:\Users\თამაში 日本")));
+        assert!(java_reads(&plain_place()));
     }
 }
