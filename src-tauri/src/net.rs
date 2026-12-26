@@ -177,8 +177,7 @@ async fn fetch(item: &Item, report: &(dyn Fn(u64, u64, Option<u64>) + Send + Syn
         .await;
         let err = match result {
             Ok(()) => {
-                tokio::fs::rename(&part, &item.dest).await.with_context(|| format!("Не удалось сохранить {}", item.dest.display()))?;
-                return Ok(());
+                return put(&part, &item.dest).await.with_context(|| format!("Не удалось сохранить {}", item.dest.display()));
             }
             Err(e) => e,
         };
@@ -195,6 +194,17 @@ async fn fetch(item: &Item, report: &(dyn Fn(u64, u64, Option<u64>) + Send + Syn
         }
         tokio::time::sleep(Duration::from_millis(700 << fails.min(4))).await;
     }
+}
+
+/// Ставит скачанное на место. Антивирус любит подержать свежий файл пару секунд, поэтому не сдаёмся сразу
+async fn put(part: &Path, dest: &Path) -> std::io::Result<()> {
+    for _ in 0..10 {
+        match tokio::fs::rename(part, dest).await {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => tokio::time::sleep(Duration::from_millis(300)).await,
+            r => return r,
+        }
+    }
+    tokio::fs::rename(part, dest).await
 }
 
 async fn attempt(item: &Item, url: &str, part: &Path, start: u64, on: &mut (dyn FnMut(u64, Option<u64>) + Send)) -> Result<()> {
