@@ -97,6 +97,9 @@ pub struct AssetIndexRef {
     pub id: String,
     pub url: String,
     pub sha1: String,
+    /// Сколько весят все звуки, музыка и языки
+    #[serde(rename = "totalSize", default)]
+    pub total_size: u64,
 }
 
 /// Результат этой функции — что реально нужно для запуска: mainClass и

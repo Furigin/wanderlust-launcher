@@ -11,19 +11,34 @@ use std::path::PathBuf;
 
 // Примерный вес в мегабайтах, пока точного не знаем. По нему делится полоса.
 const JAVA: f64 = 50.0;
-const GAME: f64 = 130.0;
+const NEOFORGE: f64 = 45.0; // установщик и библиотеки NeoForge
 const BUILD: f64 = 30.0; // сборка NeoForge ничего не качает, это её время в тех же «мегабайтах»
-const SOUNDS: f64 = 450.0;
+
+/// Вес Minecraft в мегабайтах: (игра с библиотеками, звуки). Не узнали: берём похожее на правду
+async fn game_weight(paths: &PackPaths, ver: &VersionInfo, mirrors: &files::Mirrors) -> (f64, f64) {
+    match files::weigh(&paths.game_dir, &ver.minecraft.version, mirrors).await {
+        Ok((game, sounds)) => (game as f64 / 1e6 + NEOFORGE, sounds as f64 / 1e6),
+        Err(e) => {
+            log::warn!("Не узнал размер игры: {e:#}");
+            (130.0, 500.0)
+        }
+    }
+}
 
 pub fn is_installed(paths: &PackPaths, ver: &VersionInfo) -> bool {
     pack::is_installed(&paths.game_dir) && files::neoforge_ready(&paths.game_dir, &ver.neoforge.version)
 }
 
 /// Сколько скачается при первой установке, в байтах
-pub async fn first_size(paths: &PackPaths, ver: &VersionInfo, set: &Settings) -> Result<u64> {
+pub async fn first_size(paths: &PackPaths, ver: &VersionInfo, set: &Settings, mirrors: &files::Mirrors) -> Result<u64> {
     let plan = pack::plan(&paths.game_dir, &ver.pack.packwiz_url, &set.optional_for(&ver.id), &Progress::silent()).await?;
     let java = if java::is_ready(paths) { 0.0 } else { JAVA };
-    let game = if files::neoforge_ready(&paths.game_dir, &ver.neoforge.version) { 0.0 } else { GAME + SOUNDS };
+    let game = if files::neoforge_ready(&paths.game_dir, &ver.neoforge.version) {
+        0.0
+    } else {
+        let (game, sounds) = game_weight(paths, ver, mirrors).await;
+        game + sounds
+    };
     Ok(plan.bytes() + ((java + game) * 1e6) as u64)
 }
 
@@ -54,7 +69,8 @@ pub async fn install(paths: &PackPaths, ver: &VersionInfo, set: &Settings, mirro
     let new_java = own_java.is_none() && !java::is_ready(paths);
     let new_game = !files::neoforge_ready(game, &ver.neoforge.version);
     let mods = plan.as_ref().map_or(0.0, |p| p.bytes() as f64 / 1e6);
-    let weights = [if new_java { JAVA } else { 0.0 }, if new_game { GAME } else { 1.0 }, if new_game { BUILD } else { 0.0 }, if new_game { SOUNDS } else { 2.0 }, mods + 2.0, 2.0];
+    let (game_mb, sounds_mb) = if new_game { game_weight(paths, ver, mirrors).await } else { (1.0, 2.0) };
+    let weights = [if new_java { JAVA } else { 0.0 }, game_mb, if new_game { BUILD } else { 0.0 }, sounds_mb, mods + 2.0, 2.0];
     let all: f64 = weights.iter().sum();
     let mut sum = 0.0;
     let to = weights.map(|w| {

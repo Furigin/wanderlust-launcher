@@ -12,7 +12,8 @@ rust-version = "1.85"
 
 [lib]
 name = "app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Только для Windows, телефонные форматы не нужны: без них сборка вдвое быстрее
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
@@ -47,7 +48,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", 
 
 # Меньше размер exe: его качает каждый игрок при каждом обновлении
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
 opt-level = "s"
 strip = true

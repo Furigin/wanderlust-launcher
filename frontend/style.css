@@ -182,3 +182,5 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height:
 
 @media (max-width: 1080px) { :root { --side: 32px; } .menu { gap: 20px; } .mark { margin-right: 26px; } .pct { font-size: 98px; } .work { gap: 24px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+/* Развернули на весь большой экран: подписи растут вместе с ним */
+@media (min-width: 1500px) and (min-height: 860px) { .top, .home, .work, .oops, .gate > * { zoom: 1.25; } .panel::before { height: 95px; } .panel { padding-top: 124px; } }

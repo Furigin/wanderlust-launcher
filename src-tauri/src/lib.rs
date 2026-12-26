@@ -167,8 +167,8 @@ async fn check_version(version_id: String) -> Answer<serde_json::Value> {
 /// Сколько скачается при первой установке
 #[tauri::command]
 async fn first_size(version_id: String) -> Answer<u64> {
-    let (_, ver, paths) = find(&version_id).await?;
-    Ok(install::first_size(&paths, &ver, &settings::load(&paths.app)).await?)
+    let (man, ver, paths) = find(&version_id).await?;
+    Ok(install::first_size(&paths, &ver, &settings::load(&paths.app), &man.mirrors).await?)
 }
 
 #[tauri::command]

@@ -134,6 +134,13 @@ pub async fn install_neoforge(paths: &PackPaths, java: &Path, mc: &str, version:
     crate::settings::write_whole(&built_file(game, version), &serde_json::to_vec_pretty(&built)?)
 }
 
+/// Сколько весит Minecraft до установки: (игра и библиотеки, звуки и языки), в байтах
+pub async fn weigh(game: &Path, mc: &str, mirrors: &Mirrors) -> Result<(u64, u64)> {
+    let v = vanilla_version(game, mc, mirrors).await?;
+    let libs: u64 = v.libraries.iter().filter(|l| rules_allow(&l.rules)).filter_map(|l| library(game, l)?.size).sum();
+    Ok((libs + v.downloads.map_or(0, |d| d.client.size), v.asset_index.map_or(0, |a| a.total_size)))
+}
+
 async fn vanilla_version(game: &Path, mc: &str, mirrors: &Mirrors) -> Result<RawVersion> {
     #[derive(Deserialize)]
     struct List {
