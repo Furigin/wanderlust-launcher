@@ -12,7 +12,9 @@
     /log             что запрашивали
 """
 import hashlib, http.server, json, pathlib, sys, time, urllib.parse
-MODS = {p.name: p for p in sorted(pathlib.Path(sys.argv[1]).glob("*.jar"))}
+# Без папки берём набор сезона
+FROM = sys.argv[1] if len(sys.argv) > 1 else pathlib.Path.home() / "Desktop/моды/релиз-сезон/игрокам/mods"
+MODS = {p.name: p for p in sorted(pathlib.Path(FROM).glob("*.jar"))}
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8796
 BASE = f"http://127.0.0.1:{PORT}"
 JAVA = {25: ("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jre_x64_windows_hotspot_25.0.3_9.zip", "a183e7280220ad5f6fe94ecbf025a5f10fc5797a0b18c600ed8f813c8158c530")}
