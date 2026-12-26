@@ -30,7 +30,7 @@ $("win-close").onclick = () => {
 const go = (at) => {
   if (body.dataset.at === at && at !== "home") at = "home";              // второе нажатие на тот же раздел закрывает его
   body.dataset.at = at;
-  Scene.go(at === "home" && pack?.id !== SEASON.id && pack ? "create" : at);
+  Scene.go(at === "home" && pack && !isSeason() ? "create" : at); body.classList.toggle("old", at === "home" && !!pack && !isSeason());
   $("panel").hidden = at === "home"; $("panel").scrollTop = 0;
   for (const v of document.querySelectorAll(".view")) v.hidden = v.dataset.view !== at;
   for (const b of document.querySelectorAll(".menu button")) b.dataset.go === at ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
@@ -61,7 +61,7 @@ const choose = (p, first) => {
   if (!first) { SET.last_version = p.id; save(); }
   for (const b of $("packs").children) b.setAttribute("aria-pressed", b.dataset.id === p.id);
   $("nav-mods").hidden = true;
-  Scene.go(isSeason() ? "home" : "create"); showPlay(); poll();
+  go("home"); showPlay(); poll();
   if (p.status !== "ready") return;
   call("check_version", { versionId: p.id }).then((i) => {
     if (pack !== p) return;
@@ -127,7 +127,7 @@ on("game-exited", ({ payload: p }) => { running = false; $("gate").hidden = true
 
 const gate = (kind) => {
   if (!running) return;
-  mode("gate"); $("gate").hidden = false; $("home").hidden = true;
+  mode("gate"); $("gate").hidden = false; $("home").hidden = true; $("gate").classList.toggle("go", kind === "wait");
   $("gate-title").textContent = kind === "run" ? "Игра идёт" : "Игра запускается";
   $("gate-text").textContent = kind === "run" ? "Лаунчер можно закрыть, игре это не помешает." : "Обычно хватает минуты. Первый раз бывает дольше.";
   $("gate-do").innerHTML = `<button class="btn glass">Закрыть игру</button>`;
@@ -287,6 +287,14 @@ on("update-progress", ({ payload: [a, b] }) => $("upd-line").parentNode.style.se
 on("update-ready", () => { $("upd-text").textContent = "Перезапускаюсь"; });
 on("update-failed", ({ payload: e }) => { $("update").hidden = true; toast(e || "Обновить лаунчер не вышло. Играть можно и на этой версии"); });
 
+// Портал для экрана запуска: одна клетка из текстур мира
+const portal = async () => {
+  const im = new Image(); im.src = "world/tiles.png"; await im.decode();
+  const c = document.createElement("canvas"); c.width = c.height = 16;
+  c.getContext("2d").drawImage(im, 0, TILES.indexOf("portal") * 16, 16, 16, 0, 0, 16, 16);
+  document.documentElement.style.setProperty("--portal", `url(${c.toDataURL()})`);
+};
+
 // ---------- Начало ----------
 const load = async () => {
   MAN = await call("get_manifest");
@@ -304,7 +312,7 @@ const init = async () => {
   const st = await call("get_state");
   SET = st.settings; SYS = st.system; SET.optional_mods ||= {};
   nick.value = SET.nickname; nickWidth();
-  Scene.onGive = () => {};
+  portal().catch(log);
   if (SET.live_scene === false) Scene.enable(false); else if (!st.running) Scene.start();
   try { await load(); } catch (e) { oops(e); $("oops-do").innerHTML = `<button class="btn main">Попробовать ещё раз</button>`; $("oops-do").firstChild.onclick = () => { $("oops").hidden = true; mode("load"); init(); }; return; }
   if (st.running) { running = true; return gate("run"); }

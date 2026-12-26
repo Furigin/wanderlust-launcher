@@ -14,4 +14,5 @@ class H(http.server.SimpleHTTPRequestHandler):
         data = page.encode("utf8"); self.send_response(200)
         self.send_header("content-type", ("text/javascript" if "mock" in self.path.split("?")[0] else "text/html") + "; charset=utf-8"); self.send_header("cache-control", "no-store"); self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
 if __name__ == "__main__":
+    http.server.ThreadingHTTPServer.request_queue_size = 64
     print("http://localhost:8795"); http.server.ThreadingHTTPServer(("127.0.0.1", 8795), H).serve_forever()

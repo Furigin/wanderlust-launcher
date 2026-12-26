@@ -48,6 +48,8 @@ h2 { font-size: 28px; line-height: 1.15; }
 #scene-box canvas.on { opacity: 1; }
 /* Тень под подписью. Под живым миром её делает сам движок, тут добавка для читаемости */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(90% 85% at 0 100%, rgb(14 9 22 / .82), rgb(14 9 22 / .38) 45%, transparent 72%), linear-gradient(rgb(18 13 34 / .55), transparent 110px); transition: opacity .5s; }
+/* У мельницы солнце светит ровно туда, где названия сборок */
+body.old::before { background: radial-gradient(90% 85% at 0 100%, rgb(14 9 22 / .82), rgb(14 9 22 / .38) 45%, transparent 72%), radial-gradient(46% 62% at 100% 100%, rgb(14 9 22 / .86), rgb(14 9 22 / .5) 50%, transparent), linear-gradient(rgb(18 13 34 / .62), transparent 120px); }
 
 /* ---------- Верх ---------- */
 .top { position: fixed; z-index: 20; inset: 0 0 auto; height: 76px; display: flex; align-items: center; padding: 0 12px 0 var(--side); }
@@ -112,8 +114,8 @@ body:not([data-at=home]) .home { opacity: 0; transform: translateY(16px); visibi
 .line i { display: block; height: 100%; width: calc(var(--v, 0) * 100%); background: var(--lamp); box-shadow: 0 0 24px 2px rgb(255 176 74 / .6); transition: width .5s var(--ease); }
 
 /* ---------- Не получилось ---------- */
-.oops { position: fixed; left: var(--side); bottom: 40px; width: min(660px, calc(100% - var(--side) * 2)); animation: in .4s var(--ease); }
-.oops h2 { font-size: 42px; line-height: 1.08; text-wrap: balance; } .oops > p { margin: 14px 0 22px; font-size: 18px; font-weight: 500; line-height: 1.5; white-space: pre-line; }
+.oops { position: fixed; left: var(--side); bottom: 40px; width: min(780px, calc(100% - var(--side) * 2)); animation: in .4s var(--ease); }
+.oops h2 { font-size: 42px; line-height: 1.08; text-wrap: balance; } .oops > p { max-width: 640px; margin: 14px 0 22px; font-size: 18px; font-weight: 500; line-height: 1.5; white-space: pre-line; }
 .oops details { margin-top: 18px; } .oops summary { width: max-content; font-weight: 550; list-style: none; border-bottom: 2px solid rgb(251 243 228 / .4); } .oops summary:hover { border-color: var(--lamp); }
 .oops pre { margin-top: 12px; max-height: 168px; overflow: auto; padding: 14px 16px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: rgb(10 9 18 / .86); text-shadow: none; }
 
@@ -166,8 +168,13 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height:
 .post time { color: var(--dim); font-size: 15px; } .post h2 { margin-top: 4px; } .post p { margin-top: 10px; font-size: 17px; white-space: pre-line; overflow-wrap: anywhere; user-select: text; } .post img { display: block; width: 100%; max-height: 320px; object-fit: cover; margin-top: 14px; clip-path: var(--notch); } .post .act { margin-top: 10px; }
 
 /* ---------- За порталом: игра запускается, обновление ---------- */
-.gate { position: fixed; z-index: 15; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: radial-gradient(circle at 50% 45%, #5729a0, #2a1257 60%, #160a33); animation: fade .35s; }
-.gate h2 { font-size: 56px; } .gate p { max-width: 440px; font-size: 18px; font-weight: 500; text-wrap: balance; min-height: 56px; } #update { z-index: 30; background: rgb(10 9 20 / .9); }
+.gate { position: fixed; z-index: 15; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: #57299e; overflow: hidden; animation: fade .35s; }
+/* Мы внутри портала: его же текстура крупными пикселями медленно плывёт (рисует app.js) */
+.gate::before { content: ""; position: absolute; inset: -512px 0 0; background: var(--portal) 0 0 / 256px; image-rendering: pixelated; opacity: .55; } .gate.go::before { animation: drift 24s linear infinite; }
+.gate::after { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 55% at 50% 48%, rgb(24 8 52 / .86), rgb(24 8 52 / .45) 60%, rgb(16 5 38 / .8)); }
+.gate > * { position: relative; z-index: 1; }
+@keyframes drift { to { transform: translateY(512px); } }
+.gate h2 { font-size: 56px; } .gate .row { margin-top: 8px; } .gate p { max-width: 440px; font-size: 18px; font-weight: 500; text-wrap: balance; min-height: 56px; } #update { z-index: 30; } #update .line { position: fixed; }
 @keyframes fade { from { opacity: 0; } }
 
 .toasts { position: fixed; z-index: 40; right: 24px; bottom: 28px; display: grid; justify-items: end; gap: 8px; pointer-events: none; }
