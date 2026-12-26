@@ -1,12 +1,12 @@
 [package]
 name = "app"
-version = "0.2.18"
-description = "A Tauri App"
-authors = ["you"]
+version = "1.0.0"
+description = "Лаунчер Wanderlust"
+authors = ["furigin"]
 license = ""
 repository = ""
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.85"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -18,36 +18,36 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
-serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+anyhow = "1"
 log = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri = { version = "2.11.3", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
-# Скачивание манифеста, JRE, installer-jar
-reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
-# "net" нужен для TcpStream в server_status.rs (пинг игрового сервера).
-# Указан явно: он подтягивался транзитивно через reqwest, и смена его
-# фич молча сломала бы сборку.
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "process", "time", "io-util", "net"] }
+tauri-plugin-single-instance = "2"
+# Окна «выбрать папку» и «выбрать файл»
+rfd = { version = "0.15", default-features = false }
+# Скачивание. Два списка сертификатов: свой и из Windows, иначе ничего не качается у тех, чей антивирус проверяет трафик
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "http2"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "process", "time", "io-util", "net", "sync"] }
 futures-util = "0.3"
-# Проверка контрольных сумм скачанных файлов (Adoptium даёт sha256, maven — sha1)
+# Контрольные суммы
 sha2 = "0.10"
 sha1 = "0.10"
-hex = "0.4"
-# Распаковка JRE (Adoptium раздаёт zip даже под Windows)
-zip = "2"
-# Human-readable ошибки с контекстом на русском без ручного enum
-anyhow = "1"
-# Читаемые метки времени в launcher.log для саппорта
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-# Офлайн-UUID (MD5 "OfflinePlayer:<ник>" -> UUID v3) и парсинг pack.toml
 md5 = "0.7"
+hex = "0.4"
 uuid = "1"
-toml = "0.8"
+zip = "2"
 
-# Определение объёма ОЗУ через GlobalMemoryStatusEx (system.rs): лаунчер
-# подставляет разумный размер памяти для игры вместо фиксированных 4 ГБ.
-# Крейт и так есть в дереве транзитивно, объявляем явно ради прямого доступа.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+# Меньше размер exe: его качает каждый игрок при каждом обновлении
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true

@@ -3,7 +3,7 @@
 // переименовать себя в сторону, записать новую версию на исходное место,
 // запустить её, выйти. Осиротевший *.old.exe подчищаем при следующем старте
 // (пока текущий процесс жив, файл всё ещё залочен и удалить его нельзя).
-use crate::downloader::{download_and_verify_with_progress, HashAlgo};
+use crate::net::{self, Algo, Item};
 use crate::manifest::Manifest;
 use anyhow::{bail, Context, Result};
 
@@ -40,13 +40,8 @@ fn parse_version(v: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Скачивает новую версию, проверяет sha256, подменяет исполняемый файл и
-/// запускает его. При успехе процесс должен завершиться сразу после вызова —
-/// функция не возвращается в обычном потоке управления кроме как с ошибкой.
-///
-/// `on_progress(скачано, всего)` вызывается по мере загрузки: обновление
-/// весит около 14 МБ, и без видимого прогресса игроки закрывали окно на
-/// середине, считая, что лаунчер завис.
+/// Скачивает новую версию, сверяет sha256, подменяет свой exe и запускает его.
+/// После успеха вызывающий должен сразу закрыть программу.
 pub async fn download_and_apply(
     manifest: &Manifest,
     on_progress: impl Fn(u64, u64) + Send + Sync,
@@ -58,31 +53,19 @@ pub async fn download_and_apply(
     let current_exe = std::env::current_exe().context("Не удалось определить путь к своему exe")?;
     let download_path = current_exe.with_extension("new.exe");
 
-    let client = reqwest::Client::new();
-    download_and_verify_with_progress(
-        &client,
-        &manifest.launcher.url,
-        HashAlgo::Sha256,
-        &manifest.launcher.sha256,
-        &download_path,
-        on_progress,
-    )
-    .await
-    .context("Не удалось скачать новую версию лаунчера")?;
+    let item = Item::new(&manifest.launcher.url, Algo::Sha256, &manifest.launcher.sha256, None, download_path.clone());
+    net::fetch_all(vec![item], 1, &on_progress).await?;
 
-    let old_backup = current_exe.with_extension("old.exe");
-    // Если с прошлого обновления остался старый .old.exe — не страшно,
-    // Windows позволит перезаписать rename'ом только если файла нет;
-    // на всякий случай пробуем убрать заранее (best-effort).
-    let _ = std::fs::remove_file(&old_backup);
-
-    std::fs::rename(&current_exe, &old_backup)
-        .context("Не удалось переименовать текущий exe (файл занят другим процессом?)")?;
-    std::fs::rename(&download_path, &current_exe).context("Не удалось установить новую версию на место")?;
-
-    std::process::Command::new(&current_exe)
-        .spawn()
-        .context("Не удалось запустить обновлённую версию")?;
+    let old = current_exe.with_extension("old.exe");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(&current_exe, &old)?;
+    // Новый не встал или не запустился: возвращаем прежний, иначе игрок останется совсем без лаунчера
+    let back = |e: std::io::Error| {
+        let _ = std::fs::rename(&old, &current_exe);
+        anyhow::Error::from(e)
+    };
+    std::fs::rename(&download_path, &current_exe).map_err(back)?;
+    std::process::Command::new(&current_exe).spawn().map_err(back)?;
 
     Ok(())
 }
@@ -116,37 +99,16 @@ mod tests {
     }
 }
 
-/// Вызывается при каждом старте: убирает хвост от прошлого самообновления.
-///
-/// Раньше удаление шло одной попыткой прямо на старте — и почти всегда
-/// проваливалось. Причина в гонке: обновлённый процесс запускается из
-/// download_and_apply() мгновенно, а старый живёт после этого ещё ~400 мс
-/// (пауза на отрисовку «Перезапуск...»). Новый успевал дойти сюда раньше,
-/// чем старый умрёт, файл был ещё залочен Windows, ошибка глоталась через
-/// `let _`, и Wanderlust.old.exe оставался лежать рядом с лаунчером до
-/// следующего ручного запуска — тот самый мусор на рабочем столе.
-///
-/// Поэтому: несколько попыток с паузой, в фоновом потоке (старт окна ждать
-/// этого не должен). Заодно подчищаем .new.exe — недокачанный хвост от
-/// оборвавшегося обновления.
-pub fn cleanup_old_binary() {
-    let Ok(current_exe) = std::env::current_exe() else { return };
-
-    std::thread::spawn(move || {
-        for stale in [
-            current_exe.with_extension("old.exe"),
-            current_exe.with_extension("new.exe"),
-        ] {
-            if !stale.is_file() {
-                continue;
-            }
-            // ~3 секунды суммарно: старому процессу с запасом хватает выйти.
-            for _ in 0..12 {
-                if std::fs::remove_file(&stale).is_ok() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(250));
-            }
+/// Первое, что делает новая версия. Если рядом лежит .old.exe, нас только что поставила прошлая, и она ещё закрывается.
+/// Ждём её: пока она жива, занято и окно WebView2, и место «второй копии» (single instance), и новая бы сразу закрылась.
+pub fn wait_for_old() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let old = exe.with_extension("old.exe");
+    // Удалить файл запущенной программы Windows не даёт, поэтому удалился значит закрылась
+    for _ in 0..40 {
+        if !old.is_file() || std::fs::remove_file(&old).is_ok() {
+            break;
         }
-    });
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }

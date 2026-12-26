@@ -1,87 +1,94 @@
-// Локальные настройки игрока: ник, выбранный пак, RAM, выбор опциональных
-// модов. Хранится рядом с остальным лаунчером, а не в реестре/AppData
-// нестандартных мест — вся установка живёт в одной папке (см. paths.rs).
+// Настройки игрока, файл launcher.json. Поля старых версий лаунчера должны читаться всегда.
 use crate::paths::AppPaths;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct Settings {
-    #[serde(default)]
     pub nickname: String,
-    #[serde(default = "default_ram_mb")]
     pub ram_mb: u32,
-    /// version_id -> (option_id(путь .pw.toml в паке) -> включён ли). Раздельно
-    /// по версиям: у каждой сборки свой пак, и одинаковый путь .pw.toml в разных
-    /// паках — это разные моды, их выбор не должен пересекаться.
-    #[serde(default)]
+    /// Память подбирает лаунчер. None: файл от старой версии, см. fill()
+    pub ram_auto: Option<bool>,
+    /// id сборки -> (файл мода в паке -> включён ли)
     pub optional_mods: HashMap<String, HashMap<String, bool>>,
-    /// Код доступа к закрытым сборкам. Пусто — игрок его не вводил.
-    /// Хранится, чтобы не спрашивать при каждом запуске; лежит в той же
-    /// папке, что и остальные настройки, и наружу никуда не уходит.
-    #[serde(default)]
+    /// Код закрытой сборки. Хранится тут, чтобы не вводить каждый раз; в отчёт об ошибке не попадает
     pub private_code: String,
-    /// Звук нажатий. Включён по умолчанию: выключать имеет смысл тому,
-    /// кто сидит в наушниках с музыкой, а не всем подряд.
-    #[serde(default = "on")]
-    pub sound_enabled: bool,
-    /// Блёстки от кликов и прочая анимация сверх необходимой.
-    #[serde(default = "on")]
-    pub effects_enabled: bool,
-    /// Последняя запущенная сборка — её карточка помечается на главном
-    /// экране, чтобы не искать свою среди чужих.
-    #[serde(default)]
     pub last_version: String,
-}
-
-fn on() -> bool {
-    true
-}
-
-impl Settings {
-    /// Выбор опциональных модов для конкретной версии (пустой, если игрок
-    /// ещё ничего не трогал). Клон, чтобы отдавать в packwiz::reconcile.
-    pub fn optional_for(&self, version_id: &str) -> HashMap<String, bool> {
-        self.optional_mods.get(version_id).cloned().unwrap_or_default()
-    }
-}
-
-/// 4 ГБ — рабочий минимум для сборки из сотни модов с Create. На 2 ГБ
-/// (прежний дефолт) игра падает по OutOfMemory ещё на генерации мира.
-fn default_ram_mb() -> u32 {
-    4096
+    /// "" как было, "size" заданный размер, "full" весь экран
+    pub window_mode: String,
+    pub window_w: u32,
+    pub window_h: u32,
+    /// Оставлять окно лаунчера, пока идёт игра
+    pub keep_open: bool,
+    /// Живой остров на фоне. false: картинка
+    pub live_scene: bool,
+    /// Своя java.exe. Пусто: встроенная
+    pub java_path: String,
+    /// Куда перенесена игра. Пусто: рядом с настройками
+    pub data_dir: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             nickname: String::new(),
-            ram_mb: default_ram_mb(),
+            ram_mb: 0,
+            ram_auto: None,
             optional_mods: HashMap::new(),
             private_code: String::new(),
-            sound_enabled: true,
-            effects_enabled: true,
             last_version: String::new(),
+            window_mode: String::new(),
+            window_w: 1280,
+            window_h: 720,
+            keep_open: false,
+            live_scene: true,
+            java_path: String::new(),
+            data_dir: String::new(),
         }
     }
 }
 
-pub fn load_settings(paths: &AppPaths) -> Result<Settings> {
-    if !paths.launcher_json.is_file() {
-        return Ok(Settings::default());
+impl Settings {
+    pub fn optional_for(&self, id: &str) -> HashMap<String, bool> {
+        self.optional_mods.get(id).cloned().unwrap_or_default()
     }
-    let text = std::fs::read_to_string(&paths.launcher_json)
-        .with_context(|| format!("Не удалось прочитать {}", paths.launcher_json.display()))?;
-    // Повреждённый файл настроек не должен блокировать запуск лаунчера —
-    // это всего лишь удобство, а не критичные данные игрока.
-    Ok(serde_json::from_str(&text).unwrap_or_default())
+
+    /// Старые версии всем ставили 4096, не глядя на компьютер. Такое число считаем «не выбирал» и подбираем сами.
+    fn fill(mut self) -> Self {
+        let auto = *self.ram_auto.get_or_insert(self.ram_mb == 0 || self.ram_mb == 4096);
+        if auto || self.ram_mb < 1024 {
+            self.ram_mb = crate::system::total_ram_mb().map_or(4096, crate::system::recommended_ram_mb);
+        }
+        self
+    }
 }
 
-pub fn save_settings(paths: &AppPaths, settings: &Settings) -> Result<()> {
-    let text = serde_json::to_string_pretty(settings).context("Не удалось сериализовать настройки")?;
-    std::fs::write(&paths.launcher_json, text)
-        .with_context(|| format!("Не удалось сохранить {}", paths.launcher_json.display()))
+pub fn load(paths: &AppPaths) -> Settings {
+    // Повреждённый файл не должен мешать запуску: это удобство, а не ценные данные
+    read(&paths.launcher_json).unwrap_or_default().fill()
+}
+
+fn read(file: &Path) -> Option<Settings> {
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+pub fn data_dir(file: &Path) -> Option<PathBuf> {
+    read(file).map(|s| s.data_dir).filter(|d| !d.trim().is_empty()).map(PathBuf::from)
+}
+
+pub fn save(paths: &AppPaths, settings: &Settings) -> Result<()> {
+    std::fs::create_dir_all(&paths.root).context("Не удалось создать папку лаунчера")?;
+    write_whole(&paths.launcher_json, &serde_json::to_vec_pretty(settings)?)
+}
+
+/// Пишет файл целиком: сначала рядом, потом подменяет. Выключили свет посреди записи, остаётся прежний файл.
+pub fn write_whole(file: &Path, data: &[u8]) -> Result<()> {
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, data).with_context(|| format!("Не удалось записать {}", file.display()))?;
+    std::fs::rename(&tmp, file).with_context(|| format!("Не удалось записать {}", file.display()))
 }
 
 #[cfg(test)]
@@ -89,21 +96,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn old_settings_file_keeps_effects_on() {
-        // У игроков на диске лежит launcher.json, записанный прошлой версией:
-        // новых полей там нет. serde по умолчанию дал бы false, и звук с
-        // анимацией молча выключились бы у всех разом.
-        let s: Settings = serde_json::from_str(r#"{"nickname":"furigin","ram_mb":6144}"#).unwrap();
-        assert!(s.sound_enabled);
-        assert!(s.effects_enabled);
-        assert_eq!(s.ram_mb, 6144);
-        assert_eq!(s.last_version, "");
+    fn file_from_0_2_18_is_read() {
+        let s: Settings = serde_json::from_str(r#"{"nickname":"furigin","ram_mb":7168,"optional_mods":{"a":{"mods/x.pw.toml":true}},"private_code":"","sound_enabled":true,"effects_enabled":false,"last_version":"a"}"#).unwrap();
+        let s = s.fill();
+        assert_eq!((s.nickname.as_str(), s.ram_mb, s.ram_auto), ("furigin", 7168, Some(false)));
+        assert!(s.live_scene && !s.keep_open);
+        assert_eq!(s.optional_for("a").get("mods/x.pw.toml"), Some(&true));
     }
 
     #[test]
-    fn broken_file_falls_back_to_defaults() {
-        let s: Settings = serde_json::from_str("{ это не json").unwrap_or_default();
-        assert!(s.sound_enabled);
-        assert_eq!(s.ram_mb, default_ram_mb());
+    fn default_4096_means_not_chosen() {
+        let s: Settings = serde_json::from_str(r#"{"ram_mb":4096}"#).unwrap();
+        assert_eq!(s.fill().ram_auto, Some(true));
     }
 }

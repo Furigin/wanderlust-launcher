@@ -1,19 +1,20 @@
-// Модули лаунчера. paths/manifest/downloader/jre/neoforge/libraries/assets/
-// packwiz/launch/auth реализуют Этап 1 (установка+запуск), settings/update —
-// локальные настройки и самообновление, остальное — склейка с Tauri-командами
-// ниже (Этап 3).
-pub mod assets;
+// Связка окна (frontend/) и работы. Тут команды, которые зовёт app.js, и жизнь окна: пока идёт игра, окно закрыто
+// совсем и ничего не занимает, а сам лаунчер (около 10 МБ) ждёт её конца, чтобы вернуться.
+//
+//   install.rs   порядок установки            files.rs  Minecraft, NeoForge, звуки     pack.rs   моды и настройки сборки
+//   java.rs      своя Java                    net.rs    всё скачивание                 launch.rs запуск игры
+//   trouble.rs   ошибки понятными словами     update.rs обновление самого лаунчера
 pub mod auth;
-pub mod cheats;
-pub mod downloader;
-pub mod jre;
-pub mod launch;
-pub mod libraries;
-pub mod logger;
-pub mod manifest;
-pub mod neoforge;
 pub mod cancel;
-pub mod packwiz;
+pub mod cheats;
+pub mod files;
+pub mod install;
+pub mod java;
+pub mod launch;
+pub mod manifest;
+pub mod net;
+pub mod news;
+pub mod pack;
 pub mod packwiz_meta;
 pub mod paths;
 pub mod playtime;
@@ -22,528 +23,619 @@ pub mod progress;
 pub mod server_status;
 pub mod settings;
 pub mod system;
+pub mod trouble;
 pub mod update;
 pub mod version;
 
-use tauri::Emitter;
+use manifest::{Manifest, VersionInfo};
+use paths::{AppPaths, PackPaths};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
+use trouble::Trouble;
 
-/// Windows CREATE_NO_WINDOW. java.exe — консольное приложение, и без этого
-/// флага GUI-лаунчер, порождая его, заставляет Windows создать окно консоли,
-/// которое висит в панели задач всю игровую сессию. Флаг подавляет само
-/// окно, при этом stdout/stderr по-прежнему перехватываются в лог.
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+type Answer<T> = Result<T, Trouble>;
 
-// В dev-сборке (`cargo tauri dev`) читаем локальный манифест — удобно
-// тестировать без публикации. Путь строится от CARGO_MANIFEST_DIR (src-tauri/),
-// а не от CWD процесса, чтобы работало одинаково откуда бы ни запустили.
-// В релизной сборке (`cargo tauri build`) — боевой манифест с GitHub Pages,
-// который и видят игроки.
-#[cfg(debug_assertions)]
-pub const MANIFEST_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../dev/manifest.dev.json");
-#[cfg(not(debug_assertions))]
-pub const MANIFEST_SOURCE: &str = "https://wanderlust-launcher.ruslanyik8.workers.dev/manifest.json";
-
-#[tauri::command]
-async fn get_manifest() -> Result<manifest::Manifest, String> {
-    manifest::load_manifest(MANIFEST_SOURCE).await.map_err(|e| format!("{e:#}"))
+/// Откуда читать манифест. WANDERLUST_MANIFEST подменяет адрес для проверок (ссылка или путь к файлу).
+pub fn manifest_source() -> String {
+    std::env::var("WANDERLUST_MANIFEST").unwrap_or_else(|_| "https://wanderlust-launcher.ruslanyik8.workers.dev/manifest.json".into())
 }
 
-#[tauri::command]
-fn get_settings() -> Result<settings::Settings, String> {
-    let paths = paths::AppPaths::global().map_err(|e| format!("{e:#}"))?;
-    settings::load_settings(&paths).map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-fn save_settings(settings: settings::Settings) -> Result<(), String> {
-    let paths = paths::AppPaths::global().map_err(|e| format!("{e:#}"))?;
-    paths.ensure_dirs().map_err(|e| format!("{e:#}"))?;
-    settings::save_settings(&paths, &settings).map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-async fn get_optional_mods(packwiz_url: String) -> Result<Vec<packwiz_meta::OptionalMod>, String> {
-    packwiz_meta::list_optional_mods(&packwiz_url)
-        .await
-        .map_err(|e| format!("{e:#}"))
-}
-
-// Единственный способ убедиться, что фронт реально дошёл до вызова Tauri API
-// (в этой среде нет возможности визуально увидеть окно) — форвардим сюда
-// свои console-ошибки и контрольные точки загрузки; tauri-plugin-log в
-// debug-сборке печатает это прямо в терминал, где запущен `cargo run`.
-#[tauri::command]
-fn frontend_log(level: String, message: String) {
-    match level.as_str() {
-        "error" => log::error!("[frontend] {message}"),
-        "warn" => log::warn!("[frontend] {message}"),
-        _ => log::info!("[frontend] {message}"),
+/// Запуск программы без чёрного окна консоли и без чужих настроек Java, которые ломают игру
+pub fn quiet_std(exe: &Path) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    for k in ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"] {
+        c.env_remove(k);
     }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
+    c
+}
+pub fn quiet(exe: &Path) -> tokio::process::Command {
+    quiet_std(exe).into()
 }
 
-/// Сколько в машине памяти, сколько разумно отдать игре и где потолок.
-/// Фронт по этим числам подставляет значение по умолчанию и предупреждает,
-/// если игрок выкрутил больше, чем физически есть.
-#[tauri::command]
-fn get_system_info() -> serde_json::Value {
-    match system::total_ram_mb() {
-        Some(total) => serde_json::json!({
-            "total_ram_mb": total,
-            "recommended_ram_mb": system::recommended_ram_mb(total),
-            "safe_max_ram_mb": system::safe_max_ram_mb(total),
-        }),
-        // Не смогли определить — фронт просто не покажет подсказки.
-        None => serde_json::json!({
-            "total_ram_mb": null,
-            "recommended_ram_mb": null,
-            "safe_max_ram_mb": null,
-        }),
-    }
+// ---------- Что сейчас происходит ----------
+
+struct Game {
+    pid: u32,
+    /// Закрыли кнопкой в лаунчере: это не вылет
+    killed: bool,
+}
+static GAME: Mutex<Option<Game>> = Mutex::new(None);
+/// Чем кончилась игра, если окна в этот момент не было
+static LAST_EXIT: Mutex<Option<Trouble>> = Mutex::new(None);
+/// Окно спрятали мы сами, а не закрыл игрок
+static HIDDEN: Mutex<bool> = Mutex::new(false);
+
+fn app_paths() -> anyhow::Result<AppPaths> {
+    AppPaths::new()
 }
 
-/// Наигранное время: всего и по выбранной сборке, в секундах.
-#[tauri::command]
-fn get_playtime(version_id: String) -> serde_json::Value {
-    let Ok(paths) = paths::AppPaths::global() else {
-        return serde_json::json!({ "total_seconds": 0, "version_seconds": 0, "sessions": 0 });
+/// Сборка по id: сначала в общем манифесте, потом в закрытом, если игрок вводил код
+async fn find(id: &str) -> anyhow::Result<(Manifest, VersionInfo, PackPaths)> {
+    let app = app_paths()?;
+    let (man, _) = manifest::load(&app).await?;
+    let open = man.version(id).filter(|v| v.status == "ready").cloned();
+    let ver = match open {
+        Some(v) => Some(v),
+        None => {
+            let code = settings::load(&app).private_code;
+            if code.trim().is_empty() { None } else { private_versions(&app, &code).await?.into_iter().find(|v| v.id == id) }
+        }
     };
-    let data = playtime::load(&paths);
-    serde_json::json!({
-        "total_seconds": data.total_seconds(),
-        "version_seconds": data.seconds_for(&version_id),
-        "sessions": data.sessions.len(),
-    })
+    let ver = ver.ok_or_else(|| Trouble::new("other", "Этой сборки пока нет", "Она ещё не открыта или её убрали с раздачи.", &["retry"]))?;
+    let paths = app.pack(&ver.id, ver.java.major);
+    Ok((man, ver, paths))
 }
 
-/// Сколько места занимает установленная сборка. `null`, если её ещё нет.
-///
-/// Считаем обходом папки: точного числа больше взять неоткуда, а игроку
-/// полезно понимать, за что уходят гигабайты, прежде чем сносить сборку.
-#[tauri::command]
-async fn get_install_size(version_id: String) -> Option<u64> {
-    let ver = resolve_version(&version_id).await.ok()?;
-    let paths = paths::AppPaths::for_version(&ver.id, ver.java.major).ok()?;
-    if !paths.game_dir.is_dir() {
-        return None;
-    }
-    tokio::task::spawn_blocking(move || dir_size(&paths.game_dir)).await.ok()
-}
-
-fn dir_size(dir: &std::path::Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
-        .flatten()
-        .map(|e| match e.file_type() {
-            Ok(t) if t.is_dir() => dir_size(&e.path()),
-            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
-            _ => 0, // символические ссылки не считаем: рискуем зациклиться
-        })
-        .sum()
-}
-
-/// Просит прервать текущую установку.
-///
-/// Сама отмена происходит в пайплайне: он проверяет флаг между шагами и
-/// внутри циклов скачивания, а запущенный packwiz-installer убивается —
-/// он качает моды минутами и на флаг посмотреть не может.
-#[tauri::command]
-fn cancel_launch() {
-    log::info!("Игрок отменил запуск");
-    cancel::request();
-}
-
-/// Версия лаунчера — показываем в настройках, чтобы игрок мог назвать её
-/// при обращении за помощью, не выискивая в свойствах файла.
-#[tauri::command]
-fn launcher_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
-}
-
-/// Проверяет код доступа и отдаёт сборки закрытого манифеста.
-/// Пустой список — код не подошёл. Ошибка — проблемы с сетью.
-#[tauri::command]
-async fn unlock_private(code: String) -> Result<Vec<manifest::VersionInfo>, String> {
-    match private_access::fetch_private_manifest(MANIFEST_SOURCE, &code).await {
+/// Закрытые сборки. Без связи берём сохранённые, чтобы можно было играть
+async fn private_versions(app: &AppPaths, code: &str) -> anyhow::Result<Vec<VersionInfo>> {
+    let cache = app.root.join("private-cache.json");
+    match private_access::fetch_private_manifest(&manifest_source(), code).await {
         Ok(Some(m)) => {
-            log::info!("[private] код принят, сборок: {}", m.versions.len());
+            let _ = std::fs::write(&cache, serde_json::to_vec(&m)?);
             Ok(m.versions)
         }
-        Ok(None) => {
-            // Намеренно не пишем в лог сам код: лог игрок может кому-то отправить.
-            log::info!("[private] код не подошёл");
-            Ok(Vec::new())
+        Ok(None) => Ok(Vec::new()),
+        Err(e) => match std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Manifest>(&b).ok()) {
+            Some(m) => Ok(m.versions),
+            None => Err(e),
+        },
+    }
+}
+
+// ---------- Команды: сведения ----------
+
+#[tauri::command]
+fn get_state() -> Answer<serde_json::Value> {
+    let set = settings::load(&app_paths()?);
+    let total = system::total_ram_mb();
+    Ok(json!({
+        "settings": set,
+        "system": {
+            "version": env!("CARGO_PKG_VERSION"),
+            "total_ram_mb": total,
+            "recommended_ram_mb": total.map(system::recommended_ram_mb),
+            "safe_max_ram_mb": total.map(system::safe_max_ram_mb),
+        },
+        "running": GAME.lock().unwrap().is_some(),
+        "last_exit": LAST_EXIT.lock().unwrap().take(),
+    }))
+}
+
+#[tauri::command]
+fn get_settings() -> Answer<settings::Settings> {
+    Ok(settings::load(&app_paths()?))
+}
+
+#[tauri::command]
+fn save_settings(settings: settings::Settings) -> Answer<()> {
+    let app = app_paths()?;
+    // Папку игры меняет только перенос, окно её не трогает
+    let settings = settings::Settings { data_dir: settings::load(&app).data_dir, ..settings };
+    Ok(settings::save(&app, &settings)?)
+}
+
+#[tauri::command]
+async fn get_manifest() -> Answer<Manifest> {
+    Ok(manifest::load(&app_paths()?).await?.0)
+}
+
+#[tauri::command]
+async fn unlock_private(code: String) -> Answer<Vec<VersionInfo>> {
+    Ok(private_versions(&app_paths()?, &code).await?)
+}
+
+/// Что написать на главной кнопке: new, update или ready
+#[tauri::command]
+async fn check_version(version_id: String) -> Answer<serde_json::Value> {
+    let (_, ver, paths) = find(&version_id).await?;
+    if !install::is_installed(&paths, &ver) {
+        // Поставлена старая версия NeoForge: для игрока это обновление, а не установка с нуля
+        return Ok(json!({ "state": if pack::is_installed(&paths.game_dir) { "update" } else { "new" } }));
+    }
+    Ok(match pack::has_update(&paths.game_dir, &ver.pack.packwiz_url).await {
+        Ok(Some(true)) => json!({ "state": "update" }),
+        Ok(_) => json!({ "state": "ready" }),
+        Err(_) => json!({ "state": "ready", "offline": true }),
+    })
+}
+
+/// Сколько скачается при первой установке
+#[tauri::command]
+async fn first_size(version_id: String) -> Answer<u64> {
+    let (_, ver, paths) = find(&version_id).await?;
+    Ok(install::first_size(&paths, &ver, &settings::load(&paths.app)).await?)
+}
+
+#[tauri::command]
+async fn get_optional_mods(version_id: String) -> Answer<Vec<packwiz_meta::OptionalMod>> {
+    let (_, ver, _) = find(&version_id).await?;
+    Ok(packwiz_meta::list_optional_mods(&ver.pack.packwiz_url).await?)
+}
+
+#[tauri::command]
+async fn get_server_status(version_id: String, url: String) -> Answer<serde_json::Value> {
+    if let Ok((_, ver, _)) = find(&version_id).await {
+        if !ver.server.host.trim().is_empty() {
+            return Ok(json!(server_status::ping(&ver.server.host, ver.server.port).await));
         }
-        Err(e) => Err(format!("{e:#}")),
     }
+    // Адреса сезонного сервера в лаунчере нет, спрашиваем сайт
+    let unknown = json!({ "unknown": true });
+    if url.is_empty() {
+        return Ok(unknown);
+    }
+    let Ok(body) = net::bytes(&url, 1).await else { return Ok(unknown) };
+    let s: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    if s["setup"] == true || s["online"].is_null() {
+        return Ok(unknown);
+    }
+    Ok(json!({ "online": s["online"], "players_online": s["players"].as_u64().unwrap_or(0) }))
 }
 
-/// Находит версию по id: сначала в публичном манифесте, затем — в закрытом,
-/// если игрок вводил код доступа.
-///
-/// Без этого запуск и переустановка закрытой сборки не работали бы: её нет
-/// в публичном манифесте, и `manifest.version(id)` возвращал бы None.
-async fn resolve_version(version_id: &str) -> anyhow::Result<manifest::VersionInfo> {
-    let public = manifest::load_manifest(MANIFEST_SOURCE).await?;
-    resolve_version_in(&public, version_id).await
+#[tauri::command]
+async fn get_news(url: String) -> Answer<Vec<news::Post>> {
+    let (man, _) = manifest::load(&app_paths()?).await?;
+    Ok(news::load(&url, &man.news_feed).await)
 }
 
-/// То же самое, но по уже загруженному манифесту.
-///
-/// Отдельная функция появилась ради запуска игры: он и сам читает манифест
-/// (нужен блоклист античита), и звал resolve_version, который тянул его
-/// второй раз. Лишний сетевой запрос на каждом «Играть» — и лишний повод
-/// упасть, если связь моргнула ровно между этими двумя запросами.
-async fn resolve_version_in(
-    public: &manifest::Manifest,
-    version_id: &str,
-) -> anyhow::Result<manifest::VersionInfo> {
-    if let Some(v) = public.version(version_id) {
-        return Ok(v.clone());
+#[tauri::command]
+async fn get_places(version_id: String) -> Answer<serde_json::Value> {
+    let app = app_paths()?;
+    let game = app.data.join("instances").join(&version_id);
+    let bytes = tokio::task::spawn_blocking(move || {
+        let mut sum = 0;
+        files::walk(&game, &mut |_, size| sum += size);
+        sum
+    })
+    .await
+    .unwrap_or(0);
+    Ok(json!({ "dir": app.data, "bytes": bytes, "played": playtime::load(&app).seconds_for(&version_id) }))
+}
+
+// ---------- Команды: папки, Java, перенос ----------
+
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Answer<()> {
+    use tauri_plugin_opener::OpenerExt;
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(Trouble::new("other", "Плохая ссылка", "Эта ссылка не открывается.", &[]));
     }
+    app.opener().open_url(url, None::<&str>).map_err(|e| anyhow::Error::from(e).into())
+}
 
-    let code = paths::AppPaths::global()
-        .ok()
-        .and_then(|p| settings::load_settings(&p).ok())
-        .map(|s| s.private_code)
-        .unwrap_or_default();
+fn open_dir(app: &AppHandle, dir: &Path) -> Answer<()> {
+    use tauri_plugin_opener::OpenerExt;
+    std::fs::create_dir_all(dir).map_err(anyhow::Error::from)?;
+    app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| anyhow::Error::from(e).into())
+}
 
-    if !code.trim().is_empty() {
-        if let Some(m) = private_access::fetch_private_manifest(MANIFEST_SOURCE, &code).await? {
-            if let Some(v) = m.version(version_id) {
-                return Ok(v.clone());
+#[tauri::command]
+fn open_game_folder(app: AppHandle, version_id: String) -> Answer<()> {
+    open_dir(&app, &app_paths()?.data.join("instances").join(version_id))
+}
+
+#[tauri::command]
+fn open_logs_folder(app: AppHandle) -> Answer<()> {
+    open_dir(&app, &app_paths()?.root)
+}
+
+#[tauri::command]
+async fn pick_folder() -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new().set_title("Куда перенести игру").pick_folder().await.map(|f| f.path().to_path_buf())
+}
+
+#[tauri::command]
+async fn pick_java(version_id: String) -> Answer<Option<PathBuf>> {
+    let (_, ver, paths) = find(&version_id).await?;
+    let title = format!("Выбери java.exe версии {}", ver.java.major);
+    let Some(f) = rfd::AsyncFileDialog::new().set_title(title).add_filter("Java", &["exe"]).pick_file().await else { return Ok(None) };
+    java::check_own(f.path(), ver.java.major).await?;
+    let mut set = settings::load(&paths.app);
+    set.java_path = f.path().display().to_string();
+    settings::save(&paths.app, &set)?;
+    Ok(Some(f.path().to_path_buf()))
+}
+
+/// Переносит сборки и Java в другую папку. Старое удаляется, только когда всё скопировано и настройка сохранена.
+#[tauri::command]
+async fn move_data(app: AppHandle, to: PathBuf) -> Answer<()> {
+    let progress = progress_for(&app);
+    Ok(tokio::task::spawn_blocking(move || move_all(&app_paths()?, to, &progress)).await.map_err(anyhow::Error::from)??)
+}
+
+fn move_all(now: &AppPaths, mut to: PathBuf, progress: &progress::Progress) -> anyhow::Result<()> {
+    let stay = |text: &str| anyhow::Error::from(Trouble::new("path", "Туда перенести нельзя", text, &[]));
+    if GAME.lock().unwrap().is_some() {
+        return Err(stay("Сначала закрой игру."));
+    }
+    // В чужую непустую папку не высыпаемся, заводим свою
+    if to.read_dir().is_ok_and(|mut d| d.next().is_some()) && to != now.root {
+        to = to.join(paths::PROJECT_DIR_NAME);
+    }
+    if to == now.data {
+        return Err(stay("Игра уже лежит здесь."));
+    }
+    if to.starts_with(&now.data) && paths::DATA_DIRS.iter().any(|d| to.starts_with(now.data.join(d))) {
+        return Err(stay("Эта папка внутри самой игры."));
+    }
+    if paths::DATA_DIRS.iter().any(|d| to.join(d).exists()) {
+        return Err(stay("Там уже лежит какая-то игра Wanderlust."));
+    }
+    AppPaths::at(now.root.clone(), to.clone()).java_safe()?;
+
+    let mut list = Vec::new();
+    for d in paths::DATA_DIRS {
+        files::walk(&now.data.join(d), &mut |f, size| list.push((f.to_path_buf(), size)));
+    }
+    let total: u64 = list.iter().map(|f| f.1).sum();
+    if let Some(free) = system::free_space(&to) {
+        if free < total + (200 << 20) {
+            return Err(Trouble::no_space(total + (200 << 20), free, &to).into());
+        }
+    }
+    progress.stage("move", "Переношу игру", 1.0);
+    let copy = || -> anyhow::Result<()> {
+        let mut done = 0;
+        for (file, size) in &list {
+            let dest = to.join(file.strip_prefix(&now.data)?);
+            std::fs::create_dir_all(dest.parent().unwrap_or(&to))?;
+            std::fs::copy(file, &dest)?;
+            done += size;
+            progress.bytes(done, total);
+        }
+        let mut set = settings::load(now);
+        set.data_dir = if to == now.root { String::new() } else { to.display().to_string() };
+        settings::save(now, &set)
+    };
+    let (gone, result) = match copy() {
+        Ok(()) => (&now.data, Ok(())),
+        Err(e) => (&to, Err(e)), // не вышло: убираем недокопированное, игра остаётся на старом месте
+    };
+    for d in paths::DATA_DIRS {
+        let _ = std::fs::remove_dir_all(gone.join(d));
+    }
+    result
+}
+
+// ---------- Команды: проверка, переустановка, отчёт ----------
+
+#[tauri::command]
+async fn verify_files(app: AppHandle, version_id: String) -> Answer<usize> {
+    let (_, ver, paths) = find(&version_id).await?;
+    let progress = progress_for(&app);
+    let work = async {
+        tokio::task::spawn_blocking(move || {
+            progress.stage("verify", "Сверяю файлы игры", 0.8);
+            let game = files::verify(&paths, &ver.neoforge.version, &progress)?;
+            progress.stage("verify", "Сверяю моды", 1.0);
+            Ok(game + files::remove_bad(&pack::mod_items(&paths.game_dir), &progress)?)
+        })
+        .await?
+    };
+    Ok(cancel::unless_stopped(work).await?)
+}
+
+#[tauri::command]
+async fn reinstall_version(version_id: String) -> Answer<()> {
+    let game = app_paths()?.data.join("instances").join(version_id);
+    Ok(tokio::task::spawn_blocking(move || pack::wipe(&game)).await.map_err(anyhow::Error::from)??)
+}
+
+/// Отчёт для команды. Без ника, кода доступа, имени пользователя Windows и адресов
+#[tauri::command]
+fn get_report() -> Answer<String> {
+    let app = app_paths()?;
+    let set = settings::load(&app);
+    let read = |p: &Path, n| std::fs::read(p).map(|b| trouble::tail(&String::from_utf8_lossy(&b), n)).unwrap_or_else(|_| "нет".into());
+    let game = app.data.join("instances").join(&set.last_version);
+    let mut mods: Vec<String> = std::fs::read_dir(game.join("mods")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    mods.sort();
+    let text = format!(
+        "Wanderlust {}, сборка {}\nПамять: {} из {} МБ. Java: {}. Свободно на диске: {} ГБ\nСвои моды: {}\nВсе моды ({}): {}\n\n--- launcher.log ---\n{}\n\n--- game.log ---\n{}\n\n--- отчёт о вылете ---\n{}",
+        env!("CARGO_PKG_VERSION"), set.last_version, set.ram_mb, system::total_ram_mb().unwrap_or(0),
+        if set.java_path.is_empty() { "встроенная" } else { "своя" },
+        system::free_space(&app.data).unwrap_or(0) >> 30,
+        pack::own_mods(&game).join(", "), mods.len(), mods.join(", "),
+        read(&app.root.join("launcher.log"), 60), read(&app.game_log, 120),
+        crash_report(&game, None).map(|t| t.lines().take(80).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "нет".into()),
+    );
+    Ok(hide_private(&text, &[&set.nickname, &set.private_code]))
+}
+
+/// Последний отчёт о вылете, если он новее since
+fn crash_report(game: &Path, since: Option<std::time::SystemTime>) -> Option<String> {
+    let files = std::fs::read_dir(game.join("crash-reports")).ok()?.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())));
+    let (at, path) = files.max_by_key(|f| f.0)?;
+    (since.is_none_or(|s| at >= s)).then(|| std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default())
+}
+
+fn hide_private(text: &str, secrets: &[&str]) -> String {
+    let mut out = text.to_string();
+    if let Some(home) = std::env::var_os("USERPROFILE").and_then(|h| h.into_string().ok()).filter(|h| h.len() > 3) {
+        out = out.replace(&home, "%USERPROFILE%").replace(&home.replace('\\', "/"), "%USERPROFILE%");
+    }
+    for s in secrets.iter().filter(|s| s.len() > 2) {
+        out = out.replace(*s, "***");
+    }
+    // Адреса вида 1.2.3.4. Версии вроде 26.2.0.75 тоже из четырёх чисел, их узнаём по приставке
+    let ip = |w: &str| w.split('.').count() == 4 && w.split('.').all(|p| !p.is_empty() && p.len() < 4 && p.chars().all(|c| c.is_ascii_digit()));
+    out.lines()
+        .map(|line| {
+            let lower = line.to_lowercase();
+            if !["connecting", "quickplay", "server", "адрес", "ping"].iter().any(|k| lower.contains(k)) {
+                return line.to_string();
             }
-        }
-    }
-    anyhow::bail!("Версия '{version_id}' не найдена")
-}
-
-#[tauri::command]
-async fn get_server_status(host: String, port: u16) -> server_status::ServerStatus {
-    server_status::ping(&host, port).await
-}
-
-/// Сносит установку сборки, чтобы следующий запуск поставил её заново.
-/// Удаляем строго по белому списку того, чем управляет лаунчер: всё
-/// остальное в папке — данные игрока (миры, скриншоты, настройки графики,
-/// шейдеры), и потерять их из-за кнопки «переустановить» недопустимо.
-#[tauri::command]
-async fn reinstall_version(version_id: String) -> Result<(), String> {
-    // mods/ здесь нет намеренно: её чистим ниже поштучно, чтобы не унести
-    // моды, которые игрок положил туда сам.
-    const LAUNCHER_OWNED_DIRS: [&str; 7] = [
-        "config",
-        "kubejs",
-        "defaultconfigs",
-        "fancymenu_data",
-        "versions",
-        "libraries",
-        "assets",
-    ];
-    const LAUNCHER_OWNED_FILES: [&str; 2] = ["packwiz.json", "launcher_profiles.json"];
-
-    let ver = resolve_version(&version_id).await.map_err(|e| format!("{e:#}"))?;
-    let paths = paths::AppPaths::for_version(&ver.id, ver.java.major).map_err(|e| format!("{e:#}"))?;
-
-    if !paths.game_dir.is_dir() {
-        return Ok(()); // ещё ничего не установлено — переустанавливать нечего
-    }
-
-    // Из mods/ удаляем только то, что положил туда packwiz. Мод, докинутый
-    // игроком вручную, — его файл, и «переустановить» уносить его не должно.
-    //
-    // Если packwiz.json прочитать не удалось, отличить своё от чужого нечем,
-    // а именно ради таких поломок кнопка и существует — тогда чистим папку
-    // целиком, как раньше.
-    let tracked = packwiz::tracked_files(&paths.game_dir);
-    let mods_dir = paths.game_dir.join("mods");
-    if mods_dir.is_dir() {
-        if tracked.is_empty() {
-            log::warn!("packwiz.json не прочитан — чищу mods/ целиком");
-            std::fs::remove_dir_all(&mods_dir)
-                .map_err(|e| format!("Не удалось удалить {}: {e}", mods_dir.display()))?;
-        } else {
-            let mut kept = 0usize;
-            let entries = std::fs::read_dir(&mods_dir)
-                .map_err(|e| format!("Не удалось прочитать {}: {e}", mods_dir.display()))?;
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let rel = format!("mods/{}", entry.file_name().to_string_lossy()).to_lowercase();
-                if tracked.contains(&rel) {
-                    let _ = std::fs::remove_file(&path);
+            let mut res = String::new();
+            let mut word = String::new();
+            for c in line.chars().chain(['\n']) {
+                if c.is_ascii_digit() || c == '.' {
+                    word.push(c);
                 } else {
-                    kept += 1;
+                    res.push_str(if ip(word.trim_end_matches('.')) { "<адрес>" } else { &word });
+                    word.clear();
+                    res.push(c);
                 }
             }
-            if kept > 0 {
-                log::info!("Переустановка: в mods/ оставлено {kept} файлов игрока");
-            }
-        }
-    }
-
-    for dir in LAUNCHER_OWNED_DIRS {
-        let path = paths.game_dir.join(dir);
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-                .map_err(|e| format!("Не удалось удалить {}: {e}", path.display()))?;
-        }
-    }
-    for file in LAUNCHER_OWNED_FILES {
-        let path = paths.game_dir.join(file);
-        if path.is_file() {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-
-    log::info!("Установка сборки '{version_id}' сброшена, данные игрока сохранены");
-    Ok(())
-}
-
-/// Открывает папку установки выбранной версии в проводнике — чтобы игрок
-/// мог достать скриншоты, миры или логи, не зная про %APPDATA%.
-#[tauri::command]
-async fn open_game_folder(app: tauri::AppHandle, version_id: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let ver = resolve_version(&version_id).await.map_err(|e| format!("{e:#}"))?;
-    let paths = paths::AppPaths::for_version(&ver.id, ver.java.major).map_err(|e| format!("{e:#}"))?;
-    paths.ensure_dirs().map_err(|e| format!("{e:#}"))?;
-    app.opener()
-        .open_path(paths.game_dir.display().to_string(), None::<&str>)
-        .map_err(|e| format!("{e}"))
-}
-
-/// Открывает папку с логами лаунчера и игры — то, что нужно приложить
-/// к сообщению о проблеме.
-#[tauri::command]
-async fn open_logs_folder(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let paths = paths::AppPaths::global().map_err(|e| format!("{e:#}"))?;
-    paths.ensure_dirs().map_err(|e| format!("{e:#}"))?;
-    app.opener()
-        .open_path(paths.root.display().to_string(), None::<&str>)
-        .map_err(|e| format!("{e}"))
+            res.trim_end_matches('\n').to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[tauri::command]
-async fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    app.opener().open_url(url, None::<&str>).map_err(|e| format!("{e}"))
+fn frontend_log(level: String, message: String) {
+    if level == "error" { log::error!("[окно] {message}") } else { log::info!("[окно] {message}") }
 }
 
-/// Сверяет версию лаунчера из манифеста со своей. Если есть новее — качает,
-/// подменяет exe и перезапускается (процесс завершается изнутри при успехе).
-/// Ошибка самообновления не должна мешать игроку просто поиграть — в этом
-/// случае молча остаёмся на текущей версии и продолжаем как обычно.
-#[tauri::command]
-async fn check_for_update(app: tauri::AppHandle) -> Result<bool, String> {
-    let manifest = manifest::load_manifest(MANIFEST_SOURCE)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+// ---------- Обновление лаунчера ----------
 
-    if !update::is_update_available(&manifest) {
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Answer<bool> {
+    let (man, saved) = manifest::load(&app_paths()?).await?;
+    if saved || !update::is_update_available(&man) {
         return Ok(false);
     }
-
-    // Показываем игроку экран обновления: загрузка ~14 МБ занимает время, и
-    // без видимого прогресса окно выглядело зависшим — люди закрывали его
-    // на середине и оставались на старой версии.
-    let version = manifest.launcher.version.clone();
-    log::info!("Доступна версия {version}, начинаем самообновление");
-    let _ = app.emit("update-started", &version);
-
-    let app_for_progress = app.clone();
-    let result = update::download_and_apply(&manifest, move |done, total| {
-        let _ = app_for_progress.emit("update-progress", (done, total));
-    })
-    .await;
-
-    match result {
+    log::info!("Есть версия {}, обновляюсь", man.launcher.version);
+    let _ = app.emit("update-started", &man.launcher.version);
+    let a = app.clone();
+    match update::download_and_apply(&man, move |x, y| { let _ = a.emit("update-progress", (x, y)); }).await {
         Ok(()) => {
-            let _ = app.emit("update-ready", &version);
-            // Даём фронту мгновение отрисовать «Перезапуск...» перед выходом.
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            std::process::exit(0)
+            let _ = app.emit("update-ready", ());
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            app.exit(0);
+            Ok(true)
         }
         Err(e) => {
-            log::warn!("Самообновление не удалось, продолжаем на текущей версии: {e:#}");
-            let _ = app.emit("update-failed", format!("{e:#}"));
+            // Не повод не пустить играть: остаёмся на текущей версии
+            log::warn!("Обновление не встало: {e:#}");
+            let t = Trouble::from(e);
+            let text = if t.kind == "access" { "Лаунчер не может обновиться в этой папке. Перенеси его, например, на рабочий стол".to_string() } else { format!("Обновить лаунчер не вышло: {}. Играть можно и так", t.title.to_lowercase()) };
+            let _ = app.emit("update-failed", text);
             Ok(false)
         }
     }
 }
 
-#[tauri::command]
-async fn launch(app: tauri::AppHandle, version_id: String, nick: String) -> Result<(), String> {
-    run_launch_pipeline(app, version_id, nick).await.map_err(|e| format!("{e:#}"))
+// ---------- Установка и запуск ----------
+
+fn progress_for(app: &AppHandle) -> progress::Progress {
+    let app = app.clone();
+    progress::Progress::new(move |e| { let _ = app.emit("progress", e); })
 }
 
-async fn run_launch_pipeline(app: tauri::AppHandle, version_id: String, nick: String) -> anyhow::Result<()> {
-    // Каждый запуск начинается с чистого флага: иначе одна отмена запретила
-    // бы все следующие попытки до перезапуска лаунчера.
-    cancel::reset();
+#[tauri::command]
+fn cancel_launch() {
+    cancel::request();
+}
 
-    let manifest = manifest::load_manifest(MANIFEST_SOURCE).await?;
-    let ver = resolve_version_in(&manifest, &version_id).await?;
-    if ver.status != "ready" {
-        anyhow::bail!("Версия «{}» ещё недоступна для запуска", ver.title);
+#[tauri::command]
+async fn launch(app: AppHandle, version_id: String, nick: String) -> Answer<()> {
+    let r = cancel::unless_stopped(prepare_and_start(&app, &version_id, &nick)).await;
+    Ok(r.inspect_err(|e| log::warn!("Запуск не состоялся: {e:#}"))?)
+}
+
+async fn prepare_and_start(app: &AppHandle, id: &str, nick: &str) -> anyhow::Result<()> {
+    if GAME.lock().unwrap().is_some() {
+        return Err(Trouble::new("busy", "Игра уже идёт", "Закрой её и попробуй снова.", &["retry"]).into());
     }
+    let (man, ver, paths) = find(id).await?;
+    // Java должна понимать пути, см. paths.rs
+    let paths = paths.app.java_safe()?.pack(&ver.id, ver.java.major);
 
-    // Своя game-папка и JRE у каждой версии — см. paths.rs.
-    let paths = paths::AppPaths::for_version(&ver.id, ver.java.major)?;
-    paths.ensure_dirs()?;
-
-    // Проверка идёт первым делом, до синка пака и до всех загрузок. Два
-    // повода именно здесь: packwiz-installer при синке подчищает папку и
-    // может унести улику до того, как мы её увидим, а игроку незачем ждать
-    // всю установку, чтобы узнать, что его не пустят. При первой установке
-    // папки ещё нет — скан просто вернёт пусто.
-    let found = cheats::scan(&paths.game_dir, &manifest.anticheat.blocklist);
+    // До всех загрузок: незачем качать гигабайт, чтобы узнать, что не пустят. Подробности только в журнал
+    let found = cheats::scan(&paths.game_dir, &man.anticheat.blocklist);
     if !found.is_empty() {
-        // Подробности — только в лог: игроку показываем обезличенный текст,
-        // иначе он поймёт, какой файл переименовать (см. cheats.rs).
-        let names: Vec<&str> = found.iter().map(|d| d.file.as_str()).collect();
-        log::warn!("Запуск заблокирован для {nick} ({}): {}", ver.id, names.join(", "));
-        anyhow::bail!("{}", cheats::block_message(&manifest.anticheat.contact));
+        log::warn!("Запуск закрыт: {}", found.iter().map(|d| d.file.as_str()).collect::<Vec<_>>().join(", "));
+        return Err(Trouble::new("blocked", "Игра не запустилась", cheats::block_message(&man.anticheat.contact), &["retry"]).into());
     }
 
-    let app_for_events = app.clone();
-    let reporter = progress::ProgressReporter::new(move |ev| {
-        let _ = app_for_events.emit("progress", ev);
-    });
-
-    let packwiz_url = ver.pack.packwiz_url.clone();
-
-    let java_exe = jre::ensure_jre(&paths, &ver.java.windows_x64, &reporter).await?;
-    cancel::check()?;
-    neoforge::ensure_neoforge_installed(&paths, &java_exe, &ver.neoforge.version, &reporter).await?;
-    cancel::check()?;
-
-    let neoforge_id = format!("neoforge-{}", ver.neoforge.version);
-    let merged_version = version::load_merged_version(&paths.game_dir, &neoforge_id)?;
-    libraries::ensure_libraries(&paths, &merged_version, &reporter).await?;
-    cancel::check()?;
-    assets::ensure_assets(&paths, &merged_version, &reporter).await?;
-    cancel::check()?;
-
-    packwiz::sync_modpack(&paths, &java_exe, &packwiz_url, &reporter).await?;
-    cancel::check()?;
-
-    // Сохраняем ник сразу после успешного клика "Играть", и применяем
-    // выбор опциональных модов поверх обычного синка — CLI packwiz-installer
-    // сам спрашивать про опции не умеет (см. packwiz.rs). Настройки общие для
-    // всех версий, но выбор опций берём для текущей (optional_for).
-    let mut settings = settings::load_settings(&paths)?;
-    settings.nickname = nick.clone();
-    settings::save_settings(&paths, &settings)?;
-
-    if packwiz::reconcile_optional_mods(&paths, &settings.optional_for(&ver.id)).await? {
-        packwiz::sync_modpack(&paths, &java_exe, &packwiz_url, &reporter).await?;
-    }
-
-    // Последняя точка: дальше уже стартует java, и прерывать нечего.
-    cancel::check()?;
-
-    // Автоподключение включаем только когда у версии задан адрес сервера.
-    let server_address = if ver.server.host.trim().is_empty() {
-        None
-    } else {
-        Some(format!("{}:{}", ver.server.host, ver.server.port))
-    };
-
-    let mut child = launch::launch_game(
-        &paths,
-        &java_exe,
-        &merged_version,
-        &nick,
-        settings.ram_mb,
-        server_address.as_deref(),
-        &reporter,
-    )?;
-
-    // Игровой процесс ждём в отдельном потоке — команда должна вернуться
-    // сразу же, чтобы фронт мог свернуть окно, не блокируясь на всей сессии.
-    // Здесь же засекается время сессии: момент запуска и момент выхода.
-    let app_for_exit = app.clone();
-    let started_at = playtime::now_unix();
-    let session_paths = paths.clone();
-    let session_version = ver.id.clone();
-    let session_nick = nick.clone();
-    std::thread::spawn(move || {
-        let code = child
-            .wait()
-            .ok()
-            .and_then(|status| status.code())
-            .unwrap_or(-1);
-
-        let seconds = playtime::now_unix().saturating_sub(started_at);
-        if let Err(e) = playtime::record_session(
-            &session_paths,
-            &session_version,
-            &session_nick,
-            started_at,
-            seconds,
-        ) {
-            // Статистика — не повод портить игроку выход из игры.
-            log::warn!("[playtime] не удалось записать сессию: {e:#}");
-        }
-
-        let _ = app_for_exit.emit("game-exited", code);
-    });
-
+    let set = settings::load(&paths.app);
+    let (java, version) = install::install(&paths, &ver, &set, &man.mirrors, &progress_for(app)).await?;
+    let server = (!ver.server.host.trim().is_empty()).then(|| format!("{}:{}", ver.server.host, ver.server.port));
+    let child = launch::start(&paths, &java, &version, nick, &set, server.as_deref())?;
+    log::info!("Игра запущена, процесс {}", child.id());
+    *GAME.lock().unwrap() = Some(Game { pid: child.id(), killed: false });
+    let _ = app.emit("spawned", ());
+    let (app, id, nick) = (app.clone(), ver.id, nick.to_string());
+    std::thread::spawn(move || watch(&app, child, &paths, &id, &nick, &set));
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    update::cleanup_old_binary();
+/// Ждёт окно игры, убирает лаунчер, ждёт конца игры, возвращает лаунчер
+fn watch(app: &AppHandle, mut child: std::process::Child, paths: &PackPaths, id: &str, nick: &str, set: &settings::Settings) {
+    let (start, unix, clock) = (Instant::now(), playtime::now_unix(), std::time::SystemTime::now());
+    let mut shown = false;
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.code().unwrap_or(-1),
+            Ok(None) => {}
+            Err(_) => break -1,
+        }
+        // Три секунды камера летит в портал, раньше не дёргаемся
+        if !shown && start.elapsed() > Duration::from_millis(3500) && launch::has_window(child.id()) {
+            shown = true;
+            let _ = app.emit("game-window", ());
+            if !set.keep_open {
+                std::thread::sleep(Duration::from_millis(1200)); // окно игры уже на месте, тогда уходим
+                if let Some(w) = app.get_webview_window("main") {
+                    *HIDDEN.lock().unwrap() = true;
+                    let _ = w.destroy();
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(if shown { 1000 } else { 300 }));
+    };
+    let killed = GAME.lock().unwrap().take().is_some_and(|g| g.killed);
+    let seconds = start.elapsed().as_secs();
+    log::info!("Игра закрылась: код {code}, {seconds} с{}", if killed { ", закрыли из лаунчера" } else { "" });
+    if let Err(e) = playtime::record_session(&paths.app, id, nick, unix, seconds) {
+        log::warn!("Время не записалось: {e:#}");
+    }
+    let crash = (code != 0 && !killed).then(|| {
+        let mut text = std::fs::read(&paths.app.game_log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        if let Some(r) = crash_report(&paths.game_dir, Some(clock)) {
+            text = r + "\n\n--- game.log ---\n" + &text;
+        }
+        let mut t = trouble::crash(code, &text, &pack::own_mods(&paths.game_dir), !set.java_path.is_empty());
+        t.log = hide_private(&t.log, &[&set.private_code]);
+        t
+    });
+    let hidden = std::mem::take(&mut *HIDDEN.lock().unwrap());
+    if app.get_webview_window("main").is_some() {
+        let _ = app.emit("game-exited", &crash);
+        show_window(app);
+    } else if hidden || crash.is_some() {
+        *LAST_EXIT.lock().unwrap() = crash;
+        show_window(app);
+    } else {
+        app.exit(0); // игрок сам закрыл лаунчер, пока играл
+    }
+}
 
-    tauri::Builder::default()
+#[tauri::command]
+fn kill_game() {
+    if let Some(g) = GAME.lock().unwrap().as_mut() {
+        g.killed = true;
+        let _ = quiet_std(Path::new("taskkill")).args(["/F", "/T", "/PID", &g.pid.to_string()]).status();
+    }
+}
+
+// ---------- Окно ----------
+
+/// Показывает окно лаунчера, а если его нет, создаёт
+fn show_window(app: &AppHandle) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let window = a.get_webview_window("main").or_else(|| {
+            let conf = a.config().app.windows.first()?.clone();
+            // Создавать окно прямо отсюда нельзя: WebView2 ждёт этот же поток
+            let a = a.clone();
+            std::thread::spawn(move || match WebviewWindowBuilder::from_config(&a, &conf).and_then(|b| b.build()) {
+                Ok(w) => { let _ = w.set_focus(); }
+                Err(e) => log::error!("Окно не открылось: {e}"),
+            });
+            None
+        });
+        if let Some(w) = window {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+}
+
+pub fn run() {
+    update::wait_for_old();
+    let testing = std::env::var_os("WANDERLUST_HOME").is_some();
+    let mut builder = tauri::Builder::default();
+    if !testing {
+        // Второй запуск показывает уже открытый лаунчер
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)));
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            // Лог пишем всегда, а не только в debug: сообщения об ошибках
-            // отправляют игрока «смотреть launcher.log», и файл обязан там
-            // быть. В debug дополнительно дублируем в консоль.
-            let mut builder = tauri_plugin_log::Builder::default().level(log::LevelFilter::Info);
-            if let Ok(paths) = paths::AppPaths::global() {
-                let _ = paths.ensure_dirs();
-                builder = builder.target(tauri_plugin_log::Target::new(
-                    tauri_plugin_log::TargetKind::Folder {
-                        path: paths.root.clone(),
-                        file_name: Some("launcher".to_string()),
-                    },
-                ));
+            use tauri_plugin_log::{Builder, RotationStrategy, Target, TargetKind};
+            let mut log = Builder::new().clear_targets().level(log::LevelFilter::Info).max_file_size(1_000_000).rotation_strategy(RotationStrategy::KeepOne).timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal);
+            if let Ok(root) = paths::root() {
+                let _ = std::fs::create_dir_all(&root);
+                log = log.target(Target::new(TargetKind::Folder { path: root, file_name: Some("launcher".into()) }));
             }
-            if cfg!(debug_assertions) {
-                builder = builder.target(tauri_plugin_log::Target::new(
-                    tauri_plugin_log::TargetKind::Stdout,
-                ));
-            }
-            app.handle().plugin(builder.build())?;
+            app.handle().plugin(log.build())?;
             log::info!("Лаунчер {} запущен", env!("CARGO_PKG_VERSION"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_manifest,
-            get_settings,
-            save_settings,
-            get_optional_mods,
-            get_server_status,
-            get_system_info,
-            get_playtime,
-            launcher_version,
-            cancel_launch,
-            get_install_size,
-            unlock_private,
-            reinstall_version,
-            open_game_folder,
-            open_logs_folder,
-            open_url,
-            check_for_update,
-            launch,
-            frontend_log,
+            get_state, get_settings, save_settings, get_manifest, unlock_private, check_version, first_size, get_optional_mods, get_server_status, get_news, get_places,
+            open_url, open_game_folder, open_logs_folder, pick_folder, pick_java, move_data, verify_files, reinstall_version, get_report, frontend_log,
+            check_for_update, cancel_launch, launch, kill_game,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("лаунчер не запустился")
+        .run(|_, event| {
+            // Окно закрыто, но игра идёт: остаёмся ждать её конца
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                if GAME.lock().unwrap().is_some() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_has_no_private_data() {
+        let t = hide_private("Connecting to 213.10.20.30, 25565\nneoforge 26.2.0.75\nник Fox_1", &["Fox_1", ""]);
+        assert_eq!(t, "Connecting to <адрес>, 25565\nneoforge 26.2.0.75\nник ***");
+    }
+
+    #[test]
+    fn move_keeps_everything_and_cleans_up() {
+        let base = std::env::temp_dir().join(format!("wl-move-{} пробел", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, to) = (base.join("root"), base.join("новая"));
+        std::fs::create_dir_all(root.join("instances/a/saves")).unwrap();
+        std::fs::write(root.join("instances/a/saves/мир.dat"), "мир").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("чужое.txt"), "x").unwrap();
+        let app = AppPaths::at(root.clone(), root.clone());
+        move_all(&app, to.clone(), &progress::Progress::silent()).unwrap();
+        let now = to.join("Wanderlust");
+        assert_eq!(std::fs::read_to_string(now.join("instances/a/saves/мир.dat")).unwrap(), "мир");
+        assert!(!root.join("instances").exists() && to.join("чужое.txt").exists());
+        assert_eq!(settings::data_dir(&app.launcher_json), Some(now.clone()));
+        // И обратно, в корень
+        move_all(&AppPaths::at(root.clone(), now), root.clone(), &progress::Progress::silent()).unwrap();
+        assert!(root.join("instances/a/saves/мир.dat").exists());
+        assert_eq!(settings::data_dir(&app.launcher_json), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

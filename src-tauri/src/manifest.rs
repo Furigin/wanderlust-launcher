@@ -22,6 +22,12 @@ pub struct Manifest {
     #[serde(default)]
     pub anticheat: AntiCheatInfo,
     pub versions: Vec<VersionInfo>,
+    /// Сведения о сезоне: любые поля из config.js лаунчера. Так можно открыть заявки или назвать дату без новой версии.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<serde_json::Value>,
+    /// Запасные адреса загрузок: начало ссылки -> на что заменить. Помогает, когда провайдер режет maven.neoforged.net
+    #[serde(default)]
+    pub mirrors: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
@@ -167,22 +173,36 @@ pub struct PackInfo {
     pub packwiz_url: String,
 }
 
-/// `source` — https:// URL в проде (единственная зашитая ссылка), либо
-/// локальный путь к файлу для разработки/тестов без реального GitHub Pages.
-pub async fn load_manifest(source: &str) -> Result<Manifest> {
-    let body = if source.starts_with("http://") || source.starts_with("https://") {
-        reqwest::get(source)
-            .await
-            .context("Не удалось скачать манифест — проверьте интернет-соединение")?
-            .error_for_status()
-            .context("Сервер манифеста вернул ошибку")?
-            .text()
-            .await
-            .context("Не удалось прочитать тело ответа манифеста")?
+/// Манифест с раздачи. Если её не видно, берём сохранённый в прошлый раз: тогда второе значение true.
+pub async fn load(paths: &crate::paths::AppPaths) -> Result<(Manifest, bool)> {
+    let source = crate::manifest_source();
+    let fresh = if source.starts_with("http") {
+        crate::net::bytes(&source, 2).await.map(|b| String::from_utf8_lossy(&b).into_owned())
     } else {
-        std::fs::read_to_string(source)
-            .with_context(|| format!("Не удалось прочитать локальный манифест {source}"))?
+        std::fs::read_to_string(&source).with_context(|| format!("Нет файла {source}"))
     };
+    let parsed = fresh.and_then(|t| Ok((serde_json::from_str::<Manifest>(t.trim_start_matches('\u{feff}')).context("Манифест не читается")?, t)));
+    match parsed {
+        Ok((m, text)) => {
+            let _ = std::fs::write(&paths.manifest_cache, text);
+            Ok((m, false))
+        }
+        Err(e) => {
+            let saved = std::fs::read(&paths.manifest_cache).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            log::warn!("Раздача недоступна ({e:#}), {}", if saved.is_some() { "беру сохранённый манифест" } else { "сохранённого манифеста нет" });
+            saved.map(|m| (m, true)).ok_or(e)
+        }
+    }
+}
 
-    serde_json::from_str(&body).context("Манифест имеет неверный формат JSON")
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn live_manifest_shape_is_read() {
+        // Поля, которых мы не знаем, не мешают; без новых полей тоже всё читается
+        let m: super::Manifest = serde_json::from_str(r#"{"schema":2,"launcher":{"version":"0.2.18"},"что-то новое":1,
+            "versions":[{"id":"a","title":"A","status":"soon"}],"season":{"start":"01.02.27"}}"#).unwrap();
+        assert_eq!(m.season.unwrap()["start"], "01.02.27");
+        assert!(m.mirrors.is_empty() && m.versions[0].neoforge.version.is_empty());
+    }
 }

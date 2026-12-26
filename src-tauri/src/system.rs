@@ -36,18 +36,11 @@ pub fn total_ram_mb() -> Option<u32> {
     }
 }
 
-/// Сколько памяти разумно отдать игре на этой машине.
-///
-/// Половина от общего объёма, но не выходя за границы:
-///   * нижняя — 3 ГБ: со сборкой такого размера меньше просто не стартует;
-///   * верхняя — 8 ГБ: дальше выигрыша нет, а паузы сборщика мусора растут.
-///
-/// Значение округляется до 512 МБ, чтобы в интерфейсе не появлялись числа
-/// вроде «5734 МБ».
+/// Сколько памяти дать игре. Три восьмых от всей: 8 ГБ -> 3, 16 -> 6, 32 -> 8. Больше восьми сборке не нужно,
+/// только паузы на уборку мусора становятся длиннее. Округляем до половины гигабайта.
 pub fn recommended_ram_mb(total_mb: u32) -> u32 {
-    let half = total_mb / 2;
-    let clamped = half.clamp(3072, 8192);
-    (clamped / 512) * 512
+    let part = (total_mb * 3 / 8 + 256) / 512 * 512;
+    part.clamp(3072, 8192)
 }
 
 /// Потолок, выше которого выделять память опасно: системе и всему остальному
@@ -56,26 +49,34 @@ pub fn safe_max_ram_mb(total_mb: u32) -> u32 {
     total_mb.saturating_sub(2048).max(2048)
 }
 
+/// Свободное место на диске, где лежит папка
+pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        // Самой папки может ещё не быть, тогда спрашиваем про ближайшую существующую
+        let dir = dir.ancestors().find(|d| d.is_dir())?;
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0u64;
+        // SAFETY: строка кончается нулём, указатель на free живёт дольше вызова
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (ok != 0).then_some(free)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn recommendation_stays_within_bounds() {
-        // Слабая машина: половина меньше нижней границы — берём минимум.
-        assert_eq!(recommended_ram_mb(4096), 3072);
-        // Типичные 8 ГБ: ровно половина.
-        assert_eq!(recommended_ram_mb(8192), 4096);
-        // 16 ГБ: половина, всё ещё под потолком.
-        assert_eq!(recommended_ram_mb(16384), 8192);
-        // 64 ГБ: упираемся в верхнюю границу, а не отдаём 32 ГБ.
-        assert_eq!(recommended_ram_mb(65536), 8192);
-    }
-
-    #[test]
-    fn recommendation_is_multiple_of_512() {
-        for total in [6000, 7000, 12000, 13000, 20000] {
-            assert_eq!(recommended_ram_mb(total) % 512, 0, "total={total}");
+    fn recommendation() {
+        for (total, want) in [(4000, 3072), (8000, 3072), (12100, 4608), (16121, 6144), (32600, 8192), (65000, 8192)] {
+            assert_eq!(recommended_ram_mb(total), want, "{total}");
         }
     }
 

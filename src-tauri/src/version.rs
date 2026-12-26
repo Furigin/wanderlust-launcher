@@ -18,7 +18,20 @@ pub struct RawVersion {
     pub libraries: Vec<RawLibrary>,
     #[serde(rename = "assetIndex")]
     pub asset_index: Option<AssetIndexRef>,
-    pub assets: Option<String>,
+    /// Есть только у ванильной версии: сама игра
+    pub downloads: Option<VersionDownloads>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct VersionDownloads {
+    pub client: ClientJar,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct ClientJar {
+    pub sha1: String,
+    pub size: u64,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -97,7 +110,7 @@ pub struct MergedVersion {
     pub jvm_args: Vec<ArgEntry>,
     pub libraries: Vec<RawLibrary>,
     pub asset_index: AssetIndexRef,
-    pub assets: String,
+    pub client: ClientJar,
 }
 
 pub fn load_merged_version(game_dir: &Path, neoforge_id: &str) -> Result<MergedVersion> {
@@ -136,7 +149,7 @@ pub fn load_merged_version(game_dir: &Path, neoforge_id: &str) -> Result<MergedV
         asset_index: parent
             .asset_index
             .context("В родительской (ванильной) версии нет assetIndex")?,
-        assets: parent.assets.context("В родительской версии нет поля assets")?,
+        client: parent.downloads.context("В версии Minecraft нет ссылки на саму игру")?.client,
     })
 }
 
@@ -171,7 +184,7 @@ fn dedup_libraries(libraries: Vec<RawLibrary>) -> Vec<RawLibrary> {
     result
 }
 
-fn read_version_json(game_dir: &Path, id: &str) -> Result<RawVersion> {
+pub fn read_version_json(game_dir: &Path, id: &str) -> Result<RawVersion> {
     let path = game_dir.join("versions").join(id).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("Не удалось прочитать {}", path.display()))?;
@@ -181,7 +194,7 @@ fn read_version_json(game_dir: &Path, id: &str) -> Result<RawVersion> {
 /// Стандартный алгоритм Mojang: идём по правилам по порядку, каждое
 /// подходящее правило перезаписывает результат; последнее совпадение решает.
 /// Правила с `features` у нас никогда не совпадают — лаунчер не включает
-/// демо-режим, кастомное разрешение экрана и quick-play.
+/// демо-режим и quick-play, а размер окна дописывает сам (launch.rs).
 pub fn rules_allow(rules: &Option<Vec<Rule>>) -> bool {
     let Some(rules) = rules else { return true };
     let mut result = false;

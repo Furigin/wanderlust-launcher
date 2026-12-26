@@ -63,7 +63,11 @@ const choose = (p, first) => {
   $("nav-mods").hidden = true;
   Scene.go(isSeason() ? "home" : "create"); showPlay(); poll();
   if (p.status !== "ready") return;
-  call("check_version", { versionId: p.id }).then((i) => { if (pack === p) { INFO = i; showPlay(); } }).catch(() => { if (pack === p) { INFO = { state: "ready" }; showPlay(); } });
+  call("check_version", { versionId: p.id }).then((i) => {
+    if (pack !== p) return;
+    INFO = i; showPlay();
+    if (i.state === "new") call("first_size", { versionId: p.id }).then((b) => { if (pack === p) { INFO.bytes = b; showPlay(); } }).catch(log);
+  }).catch(() => { if (pack === p) { INFO = { state: "ready" }; showPlay(); } });
   call("get_optional_mods", { versionId: p.id }).then((m) => { if (pack === p) { MODS = m; $("nav-mods").hidden = !m.some((x) => !x.hidden); } }).catch(log);
 };
 const showPacks = () => {

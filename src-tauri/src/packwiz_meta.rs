@@ -1,3 +1,5 @@
+// Список модов по желанию для раздела «Моды». Ставит их pack.rs.
+//
 // Чтение списка опциональных модов из pack.toml/index.toml/*.pw.toml —
 // схема подтверждена чтением реальных исходников packwiz-installer
 // (PackFile.kt, IndexFile.kt, ModFile.kt), а не документацией (её просто
@@ -119,7 +121,7 @@ struct ModMetaEntry {
 /// Список модов с `option.optional = true` клиентской стороны. Не запускает
 /// packwiz-installer — это чисто чтение метаданных для экрана настроек.
 pub async fn list_optional_mods(packwiz_url: &str) -> Result<Vec<OptionalMod>> {
-    let client = reqwest::Client::new();
+    let client = crate::net::CLIENT.clone();
     let pack_url = reqwest::Url::parse(packwiz_url).context("Некорректный URL pack.toml")?;
 
     // Быстрый путь: рядом с pack.toml лежит готовая витрина с иконками,

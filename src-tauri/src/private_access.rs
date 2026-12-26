@@ -50,8 +50,7 @@ pub async fn fetch_private_manifest(
     code: &str,
 ) -> Result<Option<crate::manifest::Manifest>> {
     let url = manifest_url(public_manifest_url, code);
-    let client = reqwest::Client::new();
-    let resp = client.get(&url).send().await?;
+    let resp = crate::net::CLIENT.get(&url).timeout(std::time::Duration::from_secs(15)).send().await?;
 
     if resp.status() == reqwest::StatusCode::NOT_FOUND
         || resp.status() == reqwest::StatusCode::FORBIDDEN
