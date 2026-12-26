@@ -571,13 +571,13 @@ const start = async (canvas, { onProgress = () => {} } = {}) => {
   if (!calm) {                                                    // меряем видеокарту на трёх кадрах и сразу берём подходящее качество
     const px = new Uint8Array(4), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const measure = () => { level = 1; draw(0); draw(0); sync(); const t = performance.now(); for (let i = 0; i < 4; i++) draw(.001); sync(); return (performance.now() - t) / 4; };
-    // Лаунчер не должен занимать видеокарту целиком: кадр готовится за 11 мс из 16, не дольше. На сайте планка другая
-    const pick = (ms) => ms < 5 ? 0 : ms < 11 ? 1 : ms < 15 ? 2 : ms < 24 ? 3 : 4;
+    // Меряем на первом уровне. Каждый следующий легче примерно в полтора раза, так что кадр выходит за 11-13 мс из 16, с запасом. На сайте планка другая
+    const pick = (ms) => ms < 5 ? 0 : ms < 11 ? 1 : ms < 19 ? 2 : ms < 32 ? 3 : 4;
     const ms = measure();
     if (ms > 60) { ears.abort(); gl.getExtension("WEBGL_lose_context")?.loseContext(); return false; }       // видеокарты по сути нет
     best = level = pick(ms); time = 0; api.ms = ms;
-    // Пока окно открывалось, компьютеру было не до нас. Через пару секунд меряем ещё раз, начисто
-    setTimeout(() => { if (failed || off_ || dive) return; const at = time; api.ms = Math.min(ms, measure()); best = level = pick(api.ms); time = at; settle = 0; }, 2500);
+    // Пока окно открывалось, компьютеру было не до нас. Меряем ещё два раза, начисто, и верим лучшему
+    for (const at of [2500, 9000]) setTimeout(() => { if (failed || off_ || dive || level === 0) return; const now = time; api.ms = Math.min(api.ms, measure()); best = level = pick(api.ms); time = now; settle = 0; }, at);
   }
   draw(0);
   if (calm) addEventListener("resize", () => draw(0), { signal: ears.signal }); else requestAnimationFrame((t) => { last = t; requestAnimationFrame(loop); });
