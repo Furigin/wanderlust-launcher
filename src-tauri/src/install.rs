@@ -21,7 +21,7 @@ pub fn is_installed(paths: &PackPaths, ver: &VersionInfo) -> bool {
 
 /// Сколько скачается при первой установке, в байтах
 pub async fn first_size(paths: &PackPaths, ver: &VersionInfo, set: &Settings) -> Result<u64> {
-    let plan = pack::plan(&paths.game_dir, &ver.pack.packwiz_url, &set.optional_for(&ver.id)).await?;
+    let plan = pack::plan(&paths.game_dir, &ver.pack.packwiz_url, &set.optional_for(&ver.id), &Progress::silent()).await?;
     let java = if java::is_ready(paths) { 0.0 } else { JAVA };
     let game = if files::neoforge_ready(&paths.game_dir, &ver.neoforge.version) { 0.0 } else { GAME + SOUNDS };
     Ok(plan.bytes() + ((java + game) * 1e6) as u64)
@@ -42,7 +42,7 @@ pub async fn install(paths: &PackPaths, ver: &VersionInfo, set: &Settings, mirro
     }
 
     // Нет связи, но всё уже стоит: играем на том, что есть
-    let plan = match pack::plan(game, &ver.pack.packwiz_url, &set.optional_for(&ver.id)).await {
+    let plan = match pack::plan(game, &ver.pack.packwiz_url, &set.optional_for(&ver.id), progress).await {
         Ok(p) => Some(p),
         Err(e) if is_network(&e) && is_installed(paths, ver) => {
             log::warn!("Раздача недоступна, запускаю без обновления: {e:#}");

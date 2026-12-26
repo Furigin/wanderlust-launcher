@@ -196,11 +196,11 @@ pub fn is_installed(game: &Path) -> bool {
 }
 
 /// Сверяет раздачу с тем, что лежит на диске. chosen: выбор модов по желанию.
-pub fn plan<'a>(game: &'a Path, url: &'a str, chosen: &'a HashMap<String, bool>) -> BoxFuture<'a, Result<Plan>> {
-    Box::pin(make_plan(game, url, chosen))
+pub fn plan<'a>(game: &'a Path, url: &'a str, chosen: &'a HashMap<String, bool>, progress: &'a Progress) -> BoxFuture<'a, Result<Plan>> {
+    Box::pin(make_plan(game, url, chosen, progress))
 }
 
-async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>) -> Result<Plan> {
+async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>, progress: &Progress) -> Result<Plan> {
     let old = load_state(game);
     let (pack_url, pack) = read_pack(url).await?;
     let mut files = BTreeMap::new();
@@ -211,6 +211,7 @@ async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>) -> Re
         let index_url = beside(&pack_url, &pack.index.file)?;
         let index: IndexToml = toml::from_str(&fetch_checked(index_url.clone(), &pack.index.hash_format, &pack.index.hash, "index.toml").await?).context("index.toml не читается")?;
         let (index_url, default_format, old) = (&index_url, &index.hash_format.clone(), &old);
+        let (all, seen) = (index.files.len() as u64, &std::sync::atomic::AtomicU64::new(0));
         let list: Vec<(String, Entry)> = futures_util::stream::iter(index.files)
             .map(|f| async move {
                 // Описание не менялось: второй раз не скачиваем
@@ -227,9 +228,10 @@ async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>) -> Re
                 };
                 e.hash = f.hash.clone();
                 e.preserve = f.preserve;
+                progress.count(seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1, all);
                 Ok((f.file.clone(), e))
             })
-            .buffer_unordered(16)
+            .buffer_unordered(32)
             .try_collect()
             .await?;
         files.extend(list);
@@ -438,7 +440,7 @@ mod tests {
         }
         async fn sync(&self, game: &Path, chosen: &[(&str, bool)]) {
             let chosen = chosen.iter().map(|(k, v)| (format!("mods/{k}.pw.toml"), *v)).collect();
-            let plan = plan(game, &format!("{}/pack.toml", self.url), &chosen).await.unwrap();
+            let plan = plan(game, &format!("{}/pack.toml", self.url), &chosen, &Progress::silent()).await.unwrap();
             apply(plan, &Progress::silent()).await.unwrap();
         }
     }
