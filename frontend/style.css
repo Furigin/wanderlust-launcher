@@ -177,8 +177,9 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height:
 .gate h2 { font-size: 56px; } .gate .row { margin-top: 8px; } .gate p { max-width: 440px; font-size: 18px; font-weight: 500; text-wrap: balance; min-height: 56px; } #update { z-index: 30; } #update .line { position: fixed; }
 @keyframes fade { from { opacity: 0; } }
 
-.toasts { position: fixed; z-index: 40; right: 24px; bottom: 28px; display: grid; justify-items: end; gap: 8px; pointer-events: none; }
-.toasts p { max-width: 420px; padding: 11px 18px 13px; font-weight: 550; color: #1d1206; background: var(--bone); clip-path: var(--notch); animation: in .3s var(--ease); transition: opacity .3s; } .toasts .bye { opacity: 0; }
+/* Слева под меню: справа и снизу всегда что-то нажимают */
+.toasts { position: fixed; z-index: 40; left: var(--side); top: 88px; pointer-events: none; }
+.toasts p { max-width: 380px; padding: 11px 18px 13px; font-weight: 550; color: #1d1206; background: var(--bone); clip-path: var(--notch); animation: in .3s var(--ease); transition: opacity .3s; } .toasts .bye { opacity: 0; }
 
 @media (max-width: 1080px) { :root { --side: 32px; } .menu { gap: 20px; } .mark { margin-right: 26px; } .pct { font-size: 98px; } .work { gap: 24px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
