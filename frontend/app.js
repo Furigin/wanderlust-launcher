@@ -10,8 +10,8 @@ const plural = (n, one, few, many) => { const a = n % 100, b = a % 10; return a 
 const num = (n, d = 1) => n.toLocaleString("ru-RU", { maximumFractionDigits: d });
 const size = (b) => b >= 2 ** 30 ? num(b / 2 ** 30) + " ГБ" : b >= 2 ** 20 ? num(b / 2 ** 20, 0) + " МБ" : num(Math.max(1, b / 1024), 0) + " КБ";
 const gb = (mb) => num(mb / 1024) + " ГБ";
-const log = (m) => call("frontend_log", { level: "error", message: String(m) }).catch(() => {});
-addEventListener("error", (e) => log(`${e.message} ${e.filename}:${e.lineno}`)); addEventListener("unhandledrejection", (e) => log(e.reason?.message || e.reason));
+const log = (e) => call("frontend_log", { level: "error", message: String(e?.log || e?.text || e?.message || e) }).catch(() => {});
+addEventListener("error", (e) => log(`${e.message} ${e.filename}:${e.lineno}`)); addEventListener("unhandledrejection", (e) => log(e.reason));
 
 let SET = {}, SYS = {}, MAN = null, PACKS = [], pack = null, INFO = {}, MODS = [], running = false;
 const save = () => call("save_settings", { settings: SET }).catch((e) => toast(e.text || "Настройки не сохранились"));
@@ -309,7 +309,7 @@ const init = async () => {
   try { await load(); } catch (e) { oops(e); $("oops-do").innerHTML = `<button class="btn main">Попробовать ещё раз</button>`; $("oops-do").firstChild.onclick = () => { $("oops").hidden = true; mode("load"); init(); }; return; }
   if (st.running) { running = true; return gate("run"); }
   if (st.last_exit) oops(st.last_exit); else { mode("idle"); if (!SET.nickname && INFO.state !== "soon") setTimeout(() => nick.focus(), 400); }
-  call("check_for_update").catch((e) => log(e.text || e));
+  call("check_for_update").catch(log);
 };
 init();
 }

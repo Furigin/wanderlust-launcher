@@ -89,7 +89,7 @@ body:not([data-at=home]) .home { opacity: 0; transform: translateY(16px); visibi
 .nick { position: relative; width: max-content; max-width: 100%; margin: 2px 0 0; display: flex; align-items: center; gap: 14px; }
 .nick input { width: calc(var(--n, 8) * 1ch + 6px); min-width: 190px; max-width: 400px; height: 54px; font: 42px/1 Stray, Onest; user-select: text; background: linear-gradient(var(--lamp), var(--lamp)) 0 100% / 0 4px no-repeat; transition: background-size .35s var(--ease); }
 .nick input::placeholder { color: var(--bone); opacity: .55; }
-.nick input:focus { background-size: 100% 4px; }
+.nick input:focus { outline: none; background-size: 100% 4px; }
 .nick svg { width: 24px; height: 24px; opacity: .55; pointer-events: none; transition: opacity .2s; } .nick:hover svg { opacity: 1; } .nick:focus-within svg { opacity: 0; }
 .say { min-height: 24px; margin-top: 6px; font-weight: 550; color: var(--bad); }
 .say.ok { color: var(--wisp); }

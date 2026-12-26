@@ -176,7 +176,9 @@ async fn fetch_checked(url: Url, format: &str, hash: &str, name: &str) -> Result
 
 async fn read_pack(url: &str) -> Result<(Url, PackToml)> {
     let url = Url::parse(url).context("Плохая ссылка на сборку")?;
-    let pack = toml::from_str(&net::text(url.as_str()).await?).context("pack.toml не читается")?;
+    // Две попытки: если раздачи не видно, лучше быстро запустить то, что стоит
+    let text = String::from_utf8(net::bytes(url.as_str(), 2).await?)?;
+    let pack = toml::from_str(&text).context("pack.toml не читается")?;
     Ok((url, pack))
 }
 

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 // Примерный вес в мегабайтах, пока точного не знаем. По нему делится полоса.
 const JAVA: f64 = 50.0;
 const GAME: f64 = 130.0;
-const BUILD: f64 = 70.0; // сборка NeoForge ничего не качает, это её время в тех же «мегабайтах»
+const BUILD: f64 = 30.0; // сборка NeoForge ничего не качает, это её время в тех же «мегабайтах»
 const SOUNDS: f64 = 450.0;
 
 pub fn is_installed(paths: &PackPaths, ver: &VersionInfo) -> bool {

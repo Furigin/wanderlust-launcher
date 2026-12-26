@@ -174,7 +174,21 @@ pub struct PackInfo {
 }
 
 /// Манифест с раздачи. Если её не видно, берём сохранённый в прошлый раз: тогда второе значение true.
+/// Полминуты помним ответ: окно при старте спрашивает о сборке сразу с нескольких сторон.
 pub async fn load(paths: &crate::paths::AppPaths) -> Result<(Manifest, bool)> {
+    static LAST: tokio::sync::Mutex<Option<(std::time::Instant, Manifest, bool)>> = tokio::sync::Mutex::const_new(None);
+    let mut last = LAST.lock().await;
+    if let Some((at, man, saved)) = &*last {
+        if at.elapsed().as_secs() < if *saved { 5 } else { 30 } {
+            return Ok((man.clone(), *saved));
+        }
+    }
+    let (man, saved) = read(paths).await?;
+    *last = Some((std::time::Instant::now(), man.clone(), saved));
+    Ok((man, saved))
+}
+
+async fn read(paths: &crate::paths::AppPaths) -> Result<(Manifest, bool)> {
     let source = crate::manifest_source();
     let fresh = if source.starts_with("http") {
         crate::net::bytes(&source, 2).await.map(|b| String::from_utf8_lossy(&b).into_owned())
