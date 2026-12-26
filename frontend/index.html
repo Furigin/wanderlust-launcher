@@ -1,367 +1,152 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8" />
-  <title>Wanderlust Launcher</title>
-  <link rel="stylesheet" href="style.css" />
+<meta charset="utf-8">
+<title>Wanderlust</title>
+<link rel="preload" href="fonts/stray.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <div class="titlebar" data-tauri-drag-region>
-    <div class="titlebar-left">
-      <button id="btn-home" class="titlebar-btn titlebar-btn-back hidden" title="К выбору версии">&#8592;</button>
-      <span class="titlebar-title" id="titlebar-title" data-tauri-drag-region>Wanderlust</span>
+<body data-at="home" data-mode="load">
+
+<!-- Рисунки значков, все на сетке 12x12, как на сайте -->
+<svg hidden>
+  <symbol id="i-min" viewBox="0 0 12 12"><path d="M2 8h8v2H2z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 12 12"><path d="M2 1h2v1h1v1h2V2h1V1h2v2H9v1H8v1H7v2h1v1h1v1h1v2H8v-1H7V9H5v1H4v1H2V9h1V8h1V7h1V5H4V4H3V3H2z"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 12 12"><path d="M8 1h2v1h1v2h-1v1H9v1H8v1H7v1H6v1H5v1H4v1H1V8h1V7h1V6h1V5h1V4h1V3h1V2h1z"/></symbol>
+  <symbol id="i-find" viewBox="0 0 12 12"><path fill-rule="evenodd" d="M3 1h4v1h1v1h1v4H8v1h1v1h1v1h1v1h-1v-1H9v-1H8V8H7v1H3V8H2V7H1V3h1V2h1zM3 3v4h4V3z"/></symbol>
+</svg>
+
+<!-- Картинка острова видна сразу, поверх неё проявляется живой мир (scene.js) -->
+<div id="still" aria-hidden="true"></div>
+<div id="scene-box" aria-hidden="true"></div>
+
+<header class="top" data-tauri-drag-region>
+  <button class="mark" data-go="home">Wanderlust</button>
+  <nav class="menu" aria-label="Разделы">
+    <button data-go="news" id="nav-news" hidden>Новости</button>
+    <button data-go="mods" id="nav-mods" hidden>Моды</button>
+    <button data-go="join">Как попасть</button>
+    <button data-go="settings">Настройки</button>
+  </nav>
+  <span class="gap" data-tauri-drag-region></span>
+  <p class="status" id="status" role="status"></p>
+  <div class="frame"><button id="win-min" aria-label="Свернуть"><svg><use href="#i-min"/></svg></button><button id="win-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+</header>
+
+<main>
+<!-- ГЛАВНАЯ -->
+<section class="home" id="home">
+  <div class="start">
+    <div class="who" id="who">
+      <label for="nick">Играешь как</label>
+      <div class="nick"><input id="nick" maxlength="16" placeholder="Твой ник" autocomplete="off" spellcheck="false" aria-describedby="nick-say"><svg aria-hidden="true"><use href="#i-pen"/></svg></div>
+      <p class="say" id="nick-say" role="alert"></p>
     </div>
-    <div class="titlebar-buttons">
-      <button id="btn-minimize" class="titlebar-btn" title="Свернуть">&#8722;</button>
-      <button id="btn-close" class="titlebar-btn titlebar-btn-close" title="Закрыть">&#10005;</button>
+    <button class="btn main play" id="play"></button>
+    <p class="note" id="note"></p>
+  </div>
+  <div class="aside">
+    <div class="packs" id="packs" role="group" aria-label="Сборка"></div>
+    <nav class="links" id="links" aria-label="Ссылки"></nav>
+  </div>
+</section>
+
+<!-- УСТАНОВКА: камера летит над островом, пока качаются файлы -->
+<section class="work" id="work" hidden>
+  <p class="pct" id="pct" aria-hidden="true">0%</p>
+  <div class="step"><h2 id="step" aria-live="polite"></h2><p id="detail"></p></div>
+  <button class="btn glass" id="cancel">Остановить</button>
+  <div class="line" role="progressbar" aria-label="Готовность" id="line"><i></i></div>
+</section>
+
+<!-- НЕ ПОЛУЧИЛОСЬ: что случилось и что делать -->
+<section class="oops" id="oops" hidden>
+  <h2 id="oops-title"></h2>
+  <p id="oops-text"></p>
+  <div class="row" id="oops-do"></div>
+  <details id="oops-more"><summary>Что в журнале</summary><pre id="oops-log" tabindex="0"></pre></details>
+</section>
+</main>
+
+<!-- РАЗДЕЛЫ: справа, мир остаётся слева -->
+<aside class="panel" id="panel" hidden>
+  <div class="view" data-view="mods" hidden>
+    <h1 tabindex="-1">Моды</h1>
+    <p class="lead" id="mods-line"></p>
+    <label class="find" id="mods-find"><svg><use href="#i-find"/></svg><input type="search" id="mods-q" placeholder="Найти мод" autocomplete="off" spellcheck="false" aria-label="Найти мод"></label>
+    <div class="mods" id="mods"></div>
+  </div>
+
+  <div class="view" data-view="news" hidden>
+    <h1 tabindex="-1">Новости</h1>
+    <div class="feed" id="feed"></div>
+  </div>
+
+  <div class="view" data-view="join" hidden>
+    <h1 tabindex="-1">Как попасть</h1>
+    <div class="ways">
+      <section>
+        <h2>Снимаешь контент</h2>
+        <p>Для стримеров, ютуберов и&nbsp;всех, кто ведёт свой канал. Проходка не&nbsp;нужна.</p>
+        <div id="rules"></div>
+        <p>Подай заявку в&nbsp;Telegram: напиши, где снимаешь, и&nbsp;приложи ссылку на&nbsp;канал. Мы&nbsp;посмотрим и&nbsp;ответим.</p>
+      </section>
+      <section>
+        <h2>Просто хочешь играть</h2>
+        <p>Канал не&nbsp;нужен, вход по&nbsp;платной проходке. <span id="price"></span></p>
+        <p>Подай заявку в&nbsp;Telegram: пара слов о&nbsp;себе и&nbsp;твой ник. После оплаты откроем доступ этому нику.</p>
+      </section>
+    </div>
+    <div class="row" id="apply"></div>
+    <div class="code">
+      <h2>Есть код от&nbsp;команды?</h2>
+      <p>Он&nbsp;открывает закрытую сборку.</p>
+      <form id="code-form"><input id="code" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="Код доступа" aria-describedby="code-say"><button class="btn">Открыть</button></form>
+      <p class="say" id="code-say" role="status"></p>
     </div>
   </div>
 
-  <div class="app-bg"></div>
+  <div class="view" data-view="settings" hidden>
+    <h1 tabindex="-1">Настройки</h1>
 
-  <!-- Экран самообновления. Показывается поверх всего, пока качается новая
-       версия: без него окно выглядело зависшим и его закрывали на середине. -->
-  <div id="screen-update" class="update-screen hidden">
-    <div class="update-box">
-      <div class="update-spinner"></div>
-      <div class="update-title" id="update-title">Обновление лаунчера</div>
-      <div class="update-sub" id="update-sub">Скачиваем новую версию...</div>
-      <div class="update-bar">
-        <div class="update-bar-fill" id="update-fill"></div>
-      </div>
-      <div class="update-meta">
-        <span id="update-size"></span>
-        <span id="update-percent"></span>
-      </div>
-      <div class="update-hint">Не закрывайте окно — лаунчер перезапустится сам</div>
-    </div>
+    <h2>Память для игры</h2>
+    <div class="ram"><input type="range" id="ram" min="2048" max="16384" step="512" aria-label="Память для игры"><output id="ram-now"></output></div>
+    <p class="hint" id="ram-say"></p>
+
+    <h2>Игра</h2>
+    <div class="set"><div><b>Окно</b><p>Каким откроется Minecraft.</p></div><div class="pick" id="win-mode" role="group" aria-label="Окно игры"><button data-k="">Как было</button><button data-k="size">Размер</button><button data-k="full">Весь экран</button></div></div>
+    <div class="set size" id="win-size" hidden><div><b>Размер окна</b></div><div class="dims"><input id="win-w" inputmode="numeric" maxlength="4" aria-label="Ширина окна"><span>на</span><input id="win-h" inputmode="numeric" maxlength="4" aria-label="Высота окна"></div></div>
+    <label class="set"><div><b>Закрывать лаунчер, пока идёт игра</b><p>Он&nbsp;вернётся сам, когда выйдешь. Памяти и&nbsp;видеокарты всё это время не&nbsp;ест.</p></div><input type="checkbox" id="hide" class="flip"></label>
+    <div class="set"><div><b>Java</b><p id="java-say"></p></div><div class="acts"><button class="act" id="java-pick">Выбрать свою</button><button class="act" id="java-auto" hidden>Вернуть встроенную</button></div></div>
+
+    <h2>Файлы</h2>
+    <div class="set"><div><b>Папка игры</b><p class="path" id="dir"></p></div><div class="acts"><button class="act" id="dir-open">Открыть</button><button class="act" id="dir-move">Перенести</button></div></div>
+    <div class="set"><div><b>Проверить файлы</b><p>Если игра не&nbsp;запускается. Сверим каждый файл, а&nbsp;битые скачаем заново.</p></div><button class="act" id="fix">Проверить</button></div>
+    <div class="set"><div><b>Поставить сборку заново</b><p>Миры, скриншоты и&nbsp;твои моды останутся. Настройки модов сбросятся.</p></div><button class="act" id="redo">Поставить заново</button></div>
+    <div class="set"><div><b>Журналы</b><p>Их&nbsp;просят, когда что-то сломалось.</p></div><div class="acts"><button class="act" id="logs">Открыть</button><button class="act" id="report">Скопировать отчёт</button></div></div>
+
+    <h2>Лаунчер</h2>
+    <label class="set"><div><b>Живой остров</b><p id="live-say">Выключи, если компьютер слабый: останется картинка.</p></div><input type="checkbox" id="live" class="flip"></label>
+    <div class="set"><div><b id="ver"></b><p>Обновляется сам при запуске.</p></div><button class="act" id="upd">Проверить обновление</button></div>
+    <p class="hint" id="played"></p>
   </div>
+</aside>
 
-  <!-- Экран выбора версии/сборки -->
-  <section id="screen-home" class="home-screen">
-    <div class="home-inner">
-      <div class="home-brand">WANDERLUST</div>
-      <div class="home-hint">Выберите сборку</div>
-      <div class="version-grid" id="version-grid"></div>
+<!-- Игра запускается: лаунчер ждёт её окно и уходит -->
+<section class="gate" id="gate" hidden><h2 id="gate-title">Игра запускается</h2><p id="gate-text"></p><div class="row" id="gate-do"></div></section>
 
-      <!-- Вход в закрытые сборки. Намеренно неприметный: обычному игроку
-           не за что зацепиться, а кто знает код — найдёт по подсказке. -->
-      <button id="btn-code" class="code-link" title="Ввести код доступа">Есть код?</button>
+<!-- Обновление самого лаунчера -->
+<section class="gate" id="update" hidden><h2>Обновляю лаунчер</h2><p id="upd-text"></p><div class="line"><i id="upd-line"></i></div></section>
 
-      <!-- Лента новостей из манифеста. Если она пуста, блок скрыт целиком. -->
-      <div class="news-panel hidden" id="news-panel">
-        <div class="news-panel-title">Новости</div>
-        <div class="news-list" id="news-list"></div>
-      </div>
-    </div>
-  </section>
+<div class="toasts" id="toasts" role="status"></div>
 
-  <!-- Экран запуска выбранной версии -->
-  <main class="app-content hidden" id="screen-play">
-    <div class="news" id="news-text"></div>
-
-    <div class="center-column">
-      <!-- Живой статус игрового сервера. Скрыт, если в манифесте не задан
-           адрес сервера для этой сборки. -->
-      <div id="server-status" class="server-status hidden">
-        <span class="server-dot" id="server-dot"></span>
-        <span class="server-text" id="server-text">Проверяем сервер...</span>
-        <span class="server-ping" id="server-ping"></span>
-        <!-- Список ников из выборки сервера, всплывает при наведении. -->
-        <div class="server-players-tip" id="server-players-tip"></div>
-      </div>
-
-      <div class="nick-field" id="nick-field">
-        <label class="nick-label" for="nick-input">Введите ник:</label>
-        <input
-          id="nick-input"
-          class="nick-input"
-          placeholder="латиница, цифры и _"
-          maxlength="16"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <div class="nick-hint" id="nick-hint">3–16 символов</div>
-      </div>
-
-      <!-- Показывается вместо поля ника, пока идёт установка: первая
-           загрузка занимает минуты, и пустое ожидание раздражает. -->
-      <div id="progress-tip" class="progress-tip hidden">
-        <div class="progress-tip-icon" id="tip-icon">◆</div>
-        <div class="progress-tip-body">
-          <div class="progress-tip-title" id="tip-title">Знаете ли вы</div>
-          <div class="progress-tip-text" id="tip-text"></div>
-        </div>
-      </div>
-
-      <div class="action-area">
-        <div id="action-row" class="action-row">
-          <button id="btn-play" class="play-btn" disabled>ИГРАТЬ</button>
-          <button id="btn-mods" class="icon-btn mods-btn" title="Дополнительные моды">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-              <path d="m3.3 7 8.7 5 8.7-5"></path>
-              <path d="M12 22V12"></path>
-            </svg>
-            <span>Моды</span>
-            <span class="mods-btn-badge hidden" id="mods-badge">0</span>
-          </button>
-          <button id="btn-settings" class="icon-btn mods-btn" title="Настройки">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>Настройки</span>
-          </button>
-        </div>
-
-        <div id="progress-area" class="progress-area hidden">
-          <!-- Этапы установки. Бэкенд и так помечает каждое событие стадией
-               (java / install / assets / sync / launch) — показываем её,
-               чтобы за десять минут первой установки было видно не только
-               «сколько», но и «что вообще происходит». -->
-          <div class="progress-steps" id="progress-steps">
-            <span class="pstep" data-stage="java">Java</span>
-            <span class="pstep" data-stage="install">Игра</span>
-            <span class="pstep" data-stage="assets">Ресурсы</span>
-            <span class="pstep" data-stage="sync">Моды</span>
-            <span class="pstep" data-stage="launch">Запуск</span>
-          </div>
-          <div class="progress-bar" id="progress-bar">
-            <div class="progress-bar-fill" id="progress-fill"></div>
-            <div class="progress-shine"></div>
-            <div class="progress-label" id="progress-label">Подготовка...</div>
-            <div class="progress-percent" id="progress-percent"></div>
-          </div>
-          <!-- Скорость и остаток — отдельной строкой: в самой полосе длинная
-               подпись налезала на проценты. -->
-          <div class="progress-meta" id="progress-meta"></div>
-          <!-- Отмена. Первая установка — это гигабайт с лишним; раньше выйти
-               из неё можно было только закрыв окно, то есть убив процесс. -->
-          <button id="btn-cancel" class="secondary-btn cancel-btn">Отменить</button>
-        </div>
-
-        <div id="error-area" class="error-area hidden">
-          <div class="error-text" id="error-text"></div>
-          <!-- Технический текст спрятан под кнопку: игроку он не нужен, а
-               администратору без него не разобраться. -->
-          <div class="error-detail hidden" id="error-detail"></div>
-          <div class="error-actions">
-            <button id="btn-error-detail" class="secondary-btn">Подробности</button>
-            <button id="btn-copy-log" class="secondary-btn" title="Скопировать полный текст ошибки">Скопировать</button>
-            <button id="btn-open-logs" class="secondary-btn" title="Открыть папку с логами">Логи</button>
-            <button id="btn-error-back" class="secondary-btn">Назад</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="quick-actions" id="quick-actions">
-      <button class="quick-btn" id="btn-game-folder" title="Открыть папку со сборкой">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span>Папка игры</span>
-      </button>
-      <button class="quick-btn hidden" id="btn-copy-ip" title="Скопировать адрес сервера">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="9" y="9" width="13" height="13" rx="2"></rect>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-        </svg>
-        <span id="copy-ip-label">Адрес сервера</span>
-      </button>
-    </div>
-
-    <!-- Ряд иконок: Discord, Telegram, донат и карта. Карта копируется
-         по клику — см. renderFooterLinks в app.js. -->
-    <div class="footer-links" id="footer-links"></div>
-
-    <!-- Наиграно в этой сборке. Считает сам лаунчер по времени между
-         запуском и выходом из игры — серверная статистика знает только
-         время на сервере и только у тех, кто на него заходил.
-         Стоит в углу: это справка, а не то, ради чего сюда заходят. -->
-    <div class="playtime" id="playtime" hidden></div>
-  </main>
-
-  <div id="screen-optional" class="overlay-screen hidden">
-    <div class="overlay-header">
-      <button id="btn-back-optional" class="icon-btn" title="Назад">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 12H5M12 19l-7-7 7-7"></path>
-        </svg>
-      </button>
-      <span>Настройки</span>
-    </div>
-
-    <div class="settings-block">
-      <div class="settings-row">
-        <span class="settings-label">Оперативная память</span>
-        <span class="settings-value" id="ram-value">4096 МБ</span>
-      </div>
-      <input type="range" id="ram-slider" class="ram-slider" min="2048" max="16384" step="512" value="4096" />
-      <div class="settings-hint" id="ram-hint">
-        Не выделяйте больше половины памяти компьютера — остальное нужно системе.
-      </div>
-      <!-- Предупреждение о слишком большом значении. Показывается, только
-           когда игрок реально выкрутил ползунок выше безопасного потолка. -->
-      <div class="settings-warn" id="ram-warn" hidden></div>
-    </div>
-
-    <div class="settings-block">
-      <label class="settings-toggle">
-        <span class="settings-toggle-body">
-          <span class="settings-label">Звук интерфейса</span>
-          <span class="settings-hint">Щелчок при нажатии на кнопки.</span>
-        </span>
-        <span class="switch">
-          <input type="checkbox" id="opt-sound" checked />
-          <span class="switch-slider"></span>
-        </span>
-      </label>
-
-      <label class="settings-toggle">
-        <span class="settings-toggle-body">
-          <span class="settings-label">Анимация и эффекты</span>
-          <span class="settings-hint">Искры от нажатий и плавные переходы между экранами.</span>
-        </span>
-        <span class="switch">
-          <input type="checkbox" id="opt-effects" checked />
-          <span class="switch-slider"></span>
-        </span>
-      </label>
-    </div>
-
-    <div class="settings-block">
-      <div class="settings-row">
-        <span class="settings-label">Всего наиграно</span>
-        <span class="settings-value" id="total-playtime">—</span>
-      </div>
-      <div class="settings-row">
-        <span class="settings-label">Сборка занимает на диске</span>
-        <span class="settings-value" id="install-size">—</span>
-      </div>
-      <div class="settings-row">
-        <span class="settings-label">Версия лаунчера</span>
-        <span class="settings-value" id="launcher-version">—</span>
-      </div>
-      <div class="settings-hint">Обновляется само при запуске. Назовите эту версию, если будете просить помощи.</div>
-      <!-- Логи раньше открывались только с экрана ошибки. Но спросить «что у
-           тебя в логах» могут и когда игра просто ведёт себя странно. -->
-      <div class="settings-btn-row">
-        <button id="btn-check-update" class="secondary-btn">Проверить обновление</button>
-        <button id="btn-logs-settings" class="secondary-btn">Папка с логами</button>
-      </div>
-    </div>
-
-    <div class="settings-danger">
-      <div class="settings-danger-body">
-        <div class="settings-label">Переустановить сборку</div>
-        <div class="settings-hint">
-          Удалит моды и настройки сборки — при следующем запуске они скачаются заново.
-          Ваши миры, скриншоты и моды, добавленные вручную, останутся на месте.
-        </div>
-      </div>
-      <button class="danger-btn" id="btn-reinstall">Переустановить</button>
-    </div>
-  </div>
-
-
-  <!-- Отдельный экран с модами: раньше они жили внутри настроек, но это
-       главное, ради чего сюда заходят, — рядом с памятью им тесно. -->
-  <div id="screen-mods" class="overlay-screen hidden">
-    <div class="overlay-header">
-      <button id="btn-back-mods" class="icon-btn" title="Назад">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 12H5M12 19l-7-7 7-7"></path>
-        </svg>
-      </button>
-      <span>Дополнительные моды</span>
-    </div>
-
-    <div class="mods-toolbar">
-      <div class="mods-search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path>
-        </svg>
-        <input id="mods-search-input" type="text" placeholder="Поиск по названию" autocomplete="off" spellcheck="false" />
-      </div>
-    </div>
-
-    <!-- Сводка: сколько выбрано и сколько это займёт места. -->
-    <div class="mods-summary-row">
-      <div class="mods-summary" id="mods-summary"></div>
-      <button id="btn-mods-clear" class="mods-clear hidden">Снять всё</button>
-    </div>
-
-    <!-- Прокручивается обёртка, а не сам грид: грид с заданной высотой
-         ужимает свои строки и карточки схлопываются. -->
-    <div class="mods-scroll">
-      <div class="mod-grid" id="optional-list"></div>
-    </div>
-  </div>
-
-  <!-- Ввод кода доступа к закрытой сборке. -->
-  <div id="code-modal" class="mod-details hidden">
-    <div class="mod-details-card code-card">
-      <div class="mod-details-head">
-        <div class="mod-details-titles">
-          <div class="mod-details-name">Код доступа</div>
-          <div class="mod-details-sub">Закрытая сборка — по коду от администрации</div>
-        </div>
-        <button id="code-close" class="icon-btn" title="Закрыть">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M18 6 6 18M6 6l12 12"></path>
-          </svg>
-        </button>
-      </div>
-      <div class="code-body">
-        <input id="code-input" class="code-input" type="password" placeholder="введите код"
-               autocomplete="off" spellcheck="false" maxlength="64" />
-        <div id="code-status" class="code-status"></div>
-      </div>
-      <div class="mod-details-foot">
-        <button id="code-submit" class="play-btn code-submit">Войти</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Подробности о моде: открывается кликом по карточке. Отдельным слоем,
-       чтобы список под ним не терял позицию прокрутки. -->
-  <div id="mod-details" class="mod-details hidden">
-    <div class="mod-details-card">
-      <div class="mod-details-head">
-        <img id="mod-details-icon" class="mod-details-icon" alt="" />
-        <div class="mod-details-titles">
-          <div class="mod-details-name" id="mod-details-name"></div>
-          <div class="mod-details-sub" id="mod-details-sub"></div>
-        </div>
-        <button id="mod-details-close" class="icon-btn" title="Закрыть">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M18 6 6 18M6 6l12 12"></path>
-          </svg>
-        </button>
-      </div>
-      <div class="mod-details-body" id="mod-details-body"></div>
-      <div class="mod-details-foot">
-        <label class="mod-details-toggle">
-          <!-- Тот же переключатель, что на карточках: системная галочка
-               здесь выбивалась из всего остального интерфейса. -->
-          <span class="switch">
-            <input type="checkbox" id="mod-details-switch" />
-            <span class="switch-slider"></span>
-          </span>
-          <span id="mod-details-switch-label">Включить</span>
-        </label>
-      </div>
-    </div>
-  </div>
-
-  <!-- Всплывающие уведомления: «скопировано», «настройки сохранены» и т.п.
-       Раньше каждая кнопка подменяла собственную подпись — сообщение было
-       видно, только если смотреть ровно на неё. -->
-  <div class="toasts" id="toasts"></div>
-
-  <script src="app.js"></script>
-
+<script src="config.js"></script>
+<script src="world/logo.js"></script>
+<script src="world/tiles.js"></script>
+<script src="world/world.js"></script>
+<script src="world/engine.js"></script>
+<script src="scene.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
