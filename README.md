@@ -1,3 +1,9 @@
+<img src=".github/cover.png" width="100%" alt="Wanderlust Launcher: a window says 169 mods need to be installed by hand, next to it the launcher">
+
+A Minecraft launcher in Rust and Tauri. One button downloads Java, NeoForge and every mod, verifies the checksums and starts the game. The code is public so that every player can check what the launcher does.
+
+---
+
 # Wanderlust Launcher
 
 Открытый исходный код лаунчера проекта **Wanderlust** — кастомного лаунчера
