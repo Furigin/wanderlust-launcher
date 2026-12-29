@@ -28,6 +28,9 @@ pub struct Manifest {
     /// Запасные адреса загрузок: начало ссылки -> на что заменить. Помогает, когда провайдер режет maven.neoforged.net
     #[serde(default)]
     pub mirrors: std::collections::BTreeMap<String, String>,
+    /// Адрес раздачи модов (mods-server). Через неё в сборку загружают моды прямо из лаунчера
+    #[serde(default)]
+    pub mods_server: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]

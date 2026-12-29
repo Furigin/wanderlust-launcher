@@ -42,8 +42,9 @@ pub async fn first_size(paths: &PackPaths, ver: &VersionInfo, set: &Settings, mi
     Ok(plan.bytes() + ((java + game) * 1e6) as u64)
 }
 
+/// Раздачи не видно. Отказ по ключу (401) это не «нет связи», о нём надо сказать
 fn is_network(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.is::<reqwest::Error>())
+    e.chain().filter_map(|c| c.downcast_ref::<reqwest::Error>()).any(|r| r.status().is_none_or(|s| s.as_u16() != 401))
 }
 
 pub async fn install(paths: &PackPaths, ver: &VersionInfo, set: &Settings, mirrors: &files::Mirrors, progress: &Progress) -> Result<(PathBuf, MergedVersion)> {

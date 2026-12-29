@@ -23,6 +23,18 @@ pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("HTTP-клиент")
 });
 
+/// Запрос. К черновику сборки прикладывает ключ админа (admin.rs)
+fn request(method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
+    let r = CLIENT.request(method, url);
+    match crate::admin::key_for(url) {
+        Some(key) => r.bearer_auth(key),
+        None => r,
+    }
+}
+fn get(url: &str) -> reqwest::RequestBuilder {
+    request(reqwest::Method::GET, url)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Algo {
     Sha1,
@@ -210,7 +222,7 @@ async fn put(part: &Path, dest: &Path) -> std::io::Result<()> {
 async fn attempt(item: &Item, url: &str, part: &Path, start: u64, on: &mut (dyn FnMut(u64, Option<u64>) + Send)) -> Result<()> {
     let mut hasher = item.hash.as_ref().map(|(a, _)| Hasher::new(*a));
     let mut have = start;
-    let mut request = CLIENT.get(url);
+    let mut request = get(url);
     if have > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
@@ -218,7 +230,7 @@ async fn attempt(item: &Item, url: &str, part: &Path, start: u64, on: &mut (dyn 
     if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
         // Кусок уже целый или лишний. Проще начать заново
         have = 0;
-        response = CLIENT.get(url).send().await?;
+        response = get(url).send().await?;
     }
     let response = response.error_for_status()?;
     if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -287,7 +299,7 @@ pub async fn bytes(url: &str, tries: u32) -> Result<Vec<u8>> {
     let mut n = 0;
     loop {
         n += 1;
-        let r = async { CLIENT.get(url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await }.await;
+        let r = async { get(url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await }.await;
         match r {
             Ok(b) => return Ok(b.to_vec()),
             Err(e) if n >= tries || e.status().is_some_and(|s| s.is_client_error()) => return Err(e.into()),
@@ -299,7 +311,7 @@ pub async fn bytes(url: &str, tries: u32) -> Result<Vec<u8>> {
 
 /// Размер файла по заголовкам, если сервер его говорит
 pub async fn size_of(url: &str) -> Option<u64> {
-    let r = CLIENT.head(url).timeout(Duration::from_secs(8)).send().await.ok()?.error_for_status().ok()?;
+    let r = request(reqwest::Method::HEAD, url).timeout(Duration::from_secs(8)).send().await.ok()?.error_for_status().ok()?;
     r.headers().get(reqwest::header::CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
 

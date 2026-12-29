@@ -1,0 +1,12 @@
+{
+  // Раздача сборки сезона: черновик, публикация, откат. Описание в README.md
+  // Выложить: npx wrangler deploy
+  "name": "wanderlust-mods",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "durable_objects": { "bindings": [{ "name": "PACK", "class_name": "Pack" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pack"] }],
+  // Под что собираем. OWNER_HASH сюда не писать, он ставится секретом: node owner-key.mjs
+  "vars": { "MINECRAFT": "26.2", "NEOFORGE": "26.2.0.75", "OWNER_NAME": "Furigin", "PACK_TITLE": "Wanderlust Stray Souls" },
+  "observability": { "enabled": false }
+}

@@ -26,6 +26,7 @@
   <nav class="menu" aria-label="Разделы">
     <button data-go="news" id="nav-news" hidden>Новости</button>
     <button data-go="mods" id="nav-mods" hidden>Моды</button>
+    <button data-go="build" id="nav-build" hidden>Сборка</button>
     <button data-go="join">Как попасть</button>
     <button data-go="settings">Настройки</button>
   </nav>
@@ -76,6 +77,12 @@
     <p class="lead" id="mods-line"></p>
     <label class="find" id="mods-find"><svg><use href="#i-find"/></svg><input type="search" id="mods-q" placeholder="Найти мод" autocomplete="off" spellcheck="false" aria-label="Найти мод"></label>
     <div class="mods" id="mods"></div>
+  </div>
+
+  <!-- Для тех, кто собирает моды: собирается в admin.js -->
+  <div class="view" data-view="build" hidden>
+    <h1 tabindex="-1">Сборка</h1>
+    <div id="build"></div>
   </div>
 
   <div class="view" data-view="news" hidden>
@@ -139,6 +146,9 @@
 <!-- Обновление самого лаунчера -->
 <section class="gate" id="update" hidden><h2>Обновляю лаунчер</h2><p id="upd-text"></p><div class="line"><i id="upd-line"></i></div></section>
 
+<!-- Файлы держат над окном -->
+<section class="drop" id="drop" hidden><h2>Отпускай, положу в&nbsp;черновик</h2></section>
+
 <div class="toasts" id="toasts" role="status"></div>
 
 <script src="config.js"></script>
@@ -148,5 +158,6 @@
 <script src="world/engine.js"></script>
 <script src="scene.js"></script>
 <script src="app.js"></script>
+<script src="admin.js"></script>
 </body>
 </html>

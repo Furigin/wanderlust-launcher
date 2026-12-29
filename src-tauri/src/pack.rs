@@ -47,8 +47,12 @@ struct Entry {
     /// Лежит на диске, положили мы
     #[serde(default)]
     installed: bool,
+    /// Размер на диске после установки
     #[serde(default)]
     size: Option<u64>,
+    /// Размер, который обещала раздача
+    #[serde(default)]
+    told: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +102,8 @@ struct Download {
     hash: String,
     #[serde(default)]
     mode: String,
+    /// Размер в байтах. Есть у сборок с нашей раздачи (mods-server), у чистого packwiz его нет
+    size: Option<u64>,
 }
 #[derive(Deserialize, Default)]
 struct ModOption {
@@ -254,6 +260,7 @@ async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>, progr
             let algo = Algo::parse(&e.algo).with_context(|| format!("{key}: незнакомый вид суммы {}", e.algo))?;
             let mut item = Item::new("", algo, &e.file_hash, e.size, dir.join(&e.dest));
             item.urls = e.urls.clone();
+            let told = e.told;
             let have = item.dest.is_file();
             // Описание файла то же, что в прошлый раз. Настройки игрок мог поменять под себя, их не сверяем
             let same = old.files.get(key).is_some_and(|o| o.installed && o.hash == e.hash);
@@ -262,7 +269,7 @@ async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>, progr
             if ok {
                 e.size = item.dest.metadata().ok().map(|m| m.len());
             } else {
-                item.size = None;
+                item.size = told;
                 items.push(item);
                 keys.push(key.clone());
             }
@@ -272,7 +279,7 @@ async fn make_plan(game: &Path, url: &str, chosen: &HashMap<String, bool>, progr
     .await??;
 
     // Размеры нужны для честных процентов
-    let sizes: Vec<(usize, Option<u64>)> = futures_util::stream::iter(plan.items.iter().map(|i| i.urls[0].clone()).enumerate().collect::<Vec<_>>()).map(|(i, url)| async move { (i, net::size_of(&url).await) }).buffer_unordered(16).collect().await;
+    let sizes: Vec<(usize, Option<u64>)> = futures_util::stream::iter(plan.items.iter().enumerate().filter(|(_, it)| it.size.is_none()).map(|(i, it)| (i, it.urls[0].clone())).collect::<Vec<_>>()).map(|(i, url)| async move { (i, net::size_of(&url).await) }).buffer_unordered(16).collect().await;
     for (i, s) in sizes {
         plan.items[i].size = s;
     }
@@ -294,6 +301,7 @@ fn mod_entry(key: &str, m: ModToml) -> Result<Entry> {
         urls,
         algo: m.download.hash_format,
         file_hash: m.download.hash,
+        told: m.download.size,
         is_mod: true,
         optional: m.option.optional,
         default_on: m.option.default,

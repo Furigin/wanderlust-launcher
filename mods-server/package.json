@@ -1,0 +1,6 @@
+{
+  "name": "wanderlust-mods",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node test.mjs", "dev": "wrangler dev --port 8797", "deploy": "wrangler deploy" }
+}

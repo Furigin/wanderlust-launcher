@@ -37,6 +37,7 @@ const SCENES = {
   settings: { eye: [22, 50, 112], look: [37, 62, 70], fov: 48, sky: "night", focus: [36, 50, 88], size: 55, shift: [-.46, 0] },          // вышка
   news: { eye: [122, 76, 142], look: [166, 78, 58], fov: 48, sky: "dawn", focus: [150, 60, 70], size: 95, clouds: 1, shift: [-.44, 0] }, // над облаками
   join: { eye: [95, 35, 192], look: [81, 36, 163], fov: 40, sky: "gate", focus: [84, 34, 166], size: 40, shift: [-.48, .1] },            // портал
+  build: { eye: [150, 62, 118], look: [174, 66, 62], fov: 50, sky: "dawn", focus: [170, 55, 80], size: 70, shift: [-.46, .05] },          // ракета: раздел «Сборка»
   create: { eye: [150, 62, 118], look: [181, 62, 86], fov: 50, sky: "dawn", focus: [170, 55, 90], size: 70, shift: [.3, .05] },          // мельница: старая сборка
 };
 

@@ -27,6 +27,7 @@ A Minecraft launcher in Rust and Tauri. One button downloads Java, NeoForge and 
 | `src-tauri/src/install.rs` | порядок установки |
 | `src-tauri/src/files.rs`, `java.rs`, `pack.rs`, `net.rs` | игра, Java, моды, скачивание |
 | `src-tauri/src/trouble.rs` | все сообщения об ошибках и причины вылетов |
+| `mods-server/` | сервер, через который моды загружают в сборку прямо из лаунчера |
 | `DESIGN.md` | правила оформления |
 
 ## Команды
@@ -35,6 +36,10 @@ A Minecraft launcher in Rust and Tauri. One button downloads Java, NeoForge and 
 - Тесты: `cd src-tauri`, потом `cargo test --lib`
 - Проверить на поддельной раздаче и отдельной папке данных: `python dev/shop.py <папка с модами>`, подробности в начале файла
 - Выпустить: `python scripts/release-launcher.py` в репозитории раздачи. **Новая версия сразу прилетает всем игрокам**
+
+## Моды в сборку
+У тех, кто собирает моды, есть личный ключ. С ним в лаунчере появляется раздел «Сборка»: перетащил jar, проверил на черновике, опубликовал, при беде вернул прошлую сборку.
+Как включить и раздать ключи: `mods-server/README.md`. Как пользоваться: `mods-server/ПОМОЩНИКУ.md`.
 
 ## Что можно менять без выпуска новой версии
 Новые поля в `manifest.json` раздачи. Старые лаунчеры их не замечают.

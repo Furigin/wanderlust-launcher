@@ -20,6 +20,9 @@ const toast = (text) => { const p = document.createElement("p"); p.textContent =
 const open = (url) => call("open_url", { url }).catch((e) => toast(e.text || "Не получилось открыть ссылку"));
 const copy = (text, say) => navigator.clipboard.writeText(text).then(() => toast(say), () => toast("Не получилось скопировать"));
 
+// Общее для admin.js
+window.App = { call, on, $, esc, toast, size, plural, log, save, settings: () => SET, go: (at) => go(at), reload: () => load().catch(log) };
+
 // ---------- Окно и переходы ----------
 // Свернули или развернули. Спрашиваем ещё раз чуть позже: в самый момент события окно отвечает по-старому
 const checkMin = async () => Scene.minimized(await win.isMinimized());
@@ -41,6 +44,7 @@ const go = (at) => {
   if (at !== "home") document.querySelector(`[data-view=${at}] h1`).focus({ preventScroll: true });
   if (at === "settings") showSettings();
   if (at === "mods") showMods();
+  if (at === "build") App.admin.open();
 };
 for (const b of document.querySelectorAll("[data-go]")) b.onclick = () => { if (!["work", "gate", "load"].includes(body.dataset.mode)) go(b.dataset.go); };
 addEventListener("keydown", (e) => { if (e.key === "Escape" && body.dataset.at !== "home") go("home"); });
@@ -65,7 +69,8 @@ const choose = (p, first) => {
   if (!first) { SET.last_version = p.id; save(); }
   for (const b of $("packs").children) b.setAttribute("aria-pressed", b.dataset.id === p.id);
   $("nav-mods").hidden = true;
-  go("home"); showPlay(); poll();
+  if (!first || body.dataset.at === "home") go("home");      // обновляем сведения, а человек читает раздел: не выдёргиваем
+  showPlay(); poll();
   if (p.status !== "ready") return;
   call("check_version", { versionId: p.id }).then((i) => {
     if (pack !== p) return;
@@ -87,6 +92,7 @@ const showPlay = () => {
   $("note").textContent = soon ? (SEASON.start ? `Сезон начнётся ${SEASON.start}. Тогда здесь появится кнопка «Играть».` : "Сборка скоро появится.")
     : s === "new" ? `Java, Minecraft и моды лаунчер поставит сам${INFO.bytes ? `, это около ${size(INFO.bytes)}` : ""}.`
     : s === "update" ? "Вышло обновление модов. Скачаю и сразу запущу."
+    : SET.draft ? "Это черновик сборки, а не то, что у игроков."
     : INFO.offline ? "Нет связи с раздачей. Запущу то, что уже установлено." : "";
 };
 
@@ -229,6 +235,8 @@ $("code-form").onsubmit = async (e) => {
   const say = $("code-say"), code = $("code").value.trim(); if (!code) return;
   say.className = "say ok"; say.textContent = "Проверяю";
   try {
+    // Личный ключ того, кто собирает моды. Открывает раздел «Сборка» (admin.js)
+    if (/^wl_[\w-]{43}$/.test(code)) { await App.admin.login(code); say.textContent = ""; $("code").value = ""; return; }
     const list = await call("unlock_private", { code });
     if (!list.length) { say.className = "say"; say.textContent = "Такого кода нет. Проверь раскладку и большие буквы"; return; }
     SET.private_code = code; await save(); say.textContent = ""; $("code").value = "";
@@ -319,6 +327,7 @@ const init = async () => {
   portal().catch(log);
   if (SET.live_scene === false) Scene.enable(false); else if (!st.running) Scene.start();
   try { await load(); } catch (e) { oops(e); $("oops-do").innerHTML = `<button class="btn main">Попробовать ещё раз</button>`; $("oops-do").firstChild.onclick = () => { $("oops").hidden = true; mode("load"); init(); }; return; }
+  if (st.admin) App.admin.start();
   if (st.running) { running = true; return gate("run"); }
   if (st.last_exit) oops(st.last_exit); else { mode("idle"); if (!SET.nickname && INFO.state !== "soon") setTimeout(() => nick.focus(), 400); }
   call("check_for_update").catch(log);

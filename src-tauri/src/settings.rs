@@ -29,6 +29,8 @@ pub struct Settings {
     pub java_path: String,
     /// Куда перенесена игра. Пусто: рядом с настройками
     pub data_dir: String,
+    /// Для админов: ставить себе черновик сборки вместо того, что у игроков
+    pub draft: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             live_scene: true,
             java_path: String::new(),
             data_dir: String::new(),
+            draft: false,
         }
     }
 }

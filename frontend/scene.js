@@ -11,7 +11,7 @@ const Scene = (() => {
   const h = new Date().getHours();
   const hour = h >= 5 && h < 11 ? "dawn" : h < 19 && h >= 11 ? "sunset" : h >= 19 && h < 22 ? "dusk" : "night";
   World.hour = hour;
-  const picture = () => { still.style.backgroundImage = `url(img/scene-${at === "home" ? "home-" + hour : at}.webp)`; };
+  const picture = () => { still.style.backgroundImage = `url(img/scene-${at === "home" ? "home-" + hour : at === "build" ? "create" : at}.webp)`; };
   picture();
 
   // В фокусе 60 кадров. Нет: 30, а через полминуты картинка замирает (во время установки камера летит дальше, но реже)

@@ -3,12 +3,15 @@
 //
 //   install.rs   порядок установки            files.rs  Minecraft, NeoForge, звуки     pack.rs   моды и настройки сборки
 //   java.rs      своя Java                    net.rs    всё скачивание                 launch.rs запуск игры
+//   admin.rs, jar.rs  раздел «Сборка» для тех, кто собирает моды (сервер к нему в mods-server/)
 //   trouble.rs   ошибки понятными словами     update.rs обновление самого лаунчера
+pub mod admin;
 pub mod auth;
 pub mod cancel;
 pub mod cheats;
 pub mod files;
 pub mod install;
+pub mod jar;
 pub mod java;
 pub mod launch;
 pub mod manifest;
@@ -42,6 +45,13 @@ type Answer<T> = Result<T, Trouble>;
 pub fn manifest_source() -> String {
     std::env::var("WANDERLUST_MANIFEST").unwrap_or_else(|_| "https://wanderlust-launcher.ruslanyik8.workers.dev/manifest.json".into())
 }
+
+/// Раздача, через которую в сборку загружают моды (mods-server/). В манифесте её можно заменить полем mods_server
+const MODS_SERVER: &str = "https://wanderlust-mods.ruslanyik8.workers.dev";
+
+/// Сборка сезона для тех, кто проверяет черновик, пока в манифесте её ещё нет. Потом всё берётся из манифеста
+const SEASON: &str = r#"{"id":"stray-souls","title":"Wanderlust Stray Souls","status":"soon","minecraft":{"version":"26.2"},"neoforge":{"version":"26.2.0.75"},
+"java":{"major":25,"windows-x64":{"url":"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jre_x64_windows_hotspot_25.0.3_9.zip","sha256":"a183e7280220ad5f6fe94ecbf025a5f10fc5797a0b18c600ed8f813c8158c530"}}}"#;
 
 /// Запуск программы без чёрного окна консоли и без чужих настроек Java, которые ломают игру
 pub fn quiet_std(exe: &Path) -> std::process::Command {
@@ -77,7 +87,7 @@ fn app_paths() -> anyhow::Result<AppPaths> {
 /// Сборка по id: сначала в общем манифесте, потом в закрытом, если игрок вводил код
 async fn find(id: &str) -> anyhow::Result<(Manifest, VersionInfo, PackPaths)> {
     let app = app_paths()?;
-    let (man, _) = manifest::load(&app).await?;
+    let man = load_manifest(&app).await?;
     let open = man.version(id).filter(|v| v.status == "ready").cloned();
     let ver = match open {
         Some(v) => Some(v),
@@ -89,6 +99,24 @@ async fn find(id: &str) -> anyhow::Result<(Manifest, VersionInfo, PackPaths)> {
     let ver = ver.ok_or_else(|| Trouble::new("other", "Этой сборки пока нет", "Она ещё не открыта или её убрали с раздачи.", &["retry"]))?;
     let paths = app.pack(&ver.id, ver.java.major);
     Ok((man, ver, paths))
+}
+
+/// Манифест. Админу, который включил черновик, сборка с нашей раздачи подменяется черновиком, даже если у игроков она ещё «скоро»
+async fn load_manifest(app: &AppPaths) -> anyhow::Result<Manifest> {
+    let mut man = manifest::load(app).await?.0;
+    if let Some(base) = admin::base().filter(|_| settings::load(app).draft) {
+        let season: VersionInfo = serde_json::from_str(SEASON)?;
+        // Закрытая сборка по коду не должна встать на место черновика, поэтому он всегда есть в общем списке
+        if man.version(&season.id).is_none_or(|v| v.minecraft.version.is_empty() || v.java.windows_x64.url.is_empty()) {
+            man.versions.retain(|v| v.id != season.id);
+            man.versions.insert(0, season.clone());
+        }
+        for v in man.versions.iter_mut().filter(|v| v.id == season.id) {
+            v.pack.packwiz_url = format!("{base}/draft/pack.toml");
+            v.status = "ready".into();
+        }
+    }
+    Ok(man)
 }
 
 /// Закрытые сборки. Без связи берём сохранённые, чтобы можно было играть
@@ -123,6 +151,7 @@ fn get_state() -> Answer<serde_json::Value> {
         },
         "running": GAME.lock().unwrap().is_some(),
         "last_exit": LAST_EXIT.lock().unwrap().take(),
+        "admin": admin::base().is_some(),
     }))
 }
 
@@ -141,7 +170,7 @@ fn save_settings(settings: settings::Settings) -> Answer<()> {
 
 #[tauri::command]
 async fn get_manifest() -> Answer<Manifest> {
-    Ok(manifest::load(&app_paths()?).await?.0)
+    Ok(load_manifest(&app_paths()?).await?)
 }
 
 #[tauri::command]
@@ -370,7 +399,7 @@ fn get_report() -> Answer<String> {
         read(&app.root.join("launcher.log"), 60), read(&app.game_log, 120),
         crash_report(&game, None).map(|t| t.lines().take(80).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "нет".into()),
     );
-    Ok(hide_private(&text, &[&set.nickname, &set.private_code]))
+    Ok(hide_private(&text, &[&set.nickname, &set.private_code, &admin::secret()]))
 }
 
 /// Последний отчёт о вылете, если он новее since
@@ -416,6 +445,65 @@ fn hide_private(text: &str, secrets: &[&str]) -> String {
 #[tauri::command]
 fn frontend_log(level: String, message: String) {
     if level == "error" { log::error!("[окно] {message}") } else { log::info!("[окно] {message}") }
+}
+
+// ---------- Раздел «Сборка» ----------
+
+#[tauri::command]
+async fn admin_login(key: String) -> Answer<serde_json::Value> {
+    let app = app_paths()?;
+    // Манифест мог и не открыться, ключ от этого не зависит
+    let base = manifest::load(&app).await.map(|m| m.0.mods_server).unwrap_or_default();
+    Ok(admin::login(&app.root, if base.is_empty() { MODS_SERVER } else { &base }, &key).await?)
+}
+
+#[tauri::command]
+fn admin_logout() -> Answer<()> {
+    let app = app_paths()?;
+    admin::logout(&app.root);
+    let mut set = settings::load(&app);
+    set.draft = false;
+    Ok(settings::save(&app, &set)?)
+}
+
+#[tauri::command]
+async fn admin_api(method: String, path: String, body: Option<serde_json::Value>) -> Answer<serde_json::Value> {
+    Ok(admin::api(&method, &path, body).await?)
+}
+
+/// Загружает jar и папки в черновик. mods: моды черновика, какими их сейчас видит человек
+#[tauri::command]
+async fn admin_upload(app: AppHandle, paths: Vec<PathBuf>, mods: Vec<serde_json::Value>) -> Answer<usize> {
+    let files = admin::collect(&paths);
+    if files.is_empty() {
+        return Err(Trouble::new("jar", "Нечего загружать", "Нужны файлы .jar или папка с ними.", &[]));
+    }
+    Ok(admin::upload(files, &mods, &move |s| { let _ = app.emit("admin-upload", s); }).await)
+}
+
+#[tauri::command]
+async fn admin_pick() -> Vec<PathBuf> {
+    rfd::AsyncFileDialog::new().set_title("Какие моды загрузить").add_filter("Моды", &["jar"]).pick_files().await.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect()
+}
+
+/// Список модов с игрового сервера: выбираешь папку mods, на раздачу уходят только названия и версии
+#[tauri::command]
+async fn admin_server_list() -> Answer<Option<serde_json::Value>> {
+    let Some(dir) = rfd::AsyncFileDialog::new().set_title("Папка mods с игрового сервера").pick_folder().await else { return Ok(None) };
+    let dir = dir.path().to_path_buf();
+    let mods = tokio::task::spawn_blocking(move || admin::server_list(&[dir])).await.map_err(anyhow::Error::from)?;
+    if mods.is_empty() {
+        return Err(Trouble::new("jar", "Модов не нашёл", "В этой папке нет jar с модами NeoForge.", &[]));
+    }
+    Ok(Some(admin::api("POST", "/admin/server", Some(json!({ "mods": mods }))).await?))
+}
+
+/// Даёт человеку доступ. Ключ возвращается один раз, чтобы окно положило его в буфер обмена
+#[tauri::command]
+async fn admin_invite(name: String) -> Answer<serde_json::Value> {
+    let (key, hash) = admin::new_key()?;
+    let state = admin::api("POST", "/admin/people", Some(json!({ "name": name, "hash": hash }))).await?;
+    Ok(json!({ "key": key, "state": state }))
 }
 
 // ---------- Обновление лаунчера ----------
@@ -591,6 +679,7 @@ pub fn run() {
             let mut log = Builder::new().clear_targets().level(log::LevelFilter::Info).max_file_size(1_000_000).rotation_strategy(RotationStrategy::KeepOne).timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal);
             if let Ok(root) = paths::root() {
                 let _ = std::fs::create_dir_all(&root);
+                admin::restore(&root);
                 log = log.target(Target::new(TargetKind::Folder { path: root, file_name: Some("launcher".into()) }));
             }
             app.handle().plugin(log.build())?;
@@ -601,6 +690,7 @@ pub fn run() {
             get_state, get_settings, save_settings, get_manifest, unlock_private, check_version, first_size, get_optional_mods, get_server_status, get_news, get_places,
             open_url, open_game_folder, open_logs_folder, pick_folder, pick_java, move_data, verify_files, reinstall_version, get_report, frontend_log,
             check_for_update, cancel_launch, launch, kill_game,
+            admin_login, admin_logout, admin_api, admin_upload, admin_pick, admin_server_list, admin_invite,
         ])
         .build(tauri::generate_context!())
         .expect("лаунчер не запустился")

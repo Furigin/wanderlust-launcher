@@ -80,6 +80,7 @@ name = "app"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "chrono",
  "futures-util",
  "hex",

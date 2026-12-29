@@ -21,6 +21,7 @@
 [data-at=mods] { --bg: #1a1119; --up: #2f1f28; --up2: #432d39; --dim: #cbb8b8; }
 [data-at=settings] { --bg: #0a1224; --up: #17233f; --up2: #24355c; }
 [data-at=news] { --bg: #1c1a2a; --up: #2b2840; --up2: #3d395a; --dim: #bdb8cc; }
+[data-at=build] { --bg: #171923; --up: #252936; --up2: #363c4e; }
 [data-at=join] { --bg: #0d1521; --up: #1a2738; --up2: #283a52; }
 
 * { box-sizing: border-box; margin: 0; }
@@ -166,6 +167,17 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height:
 
 .feed { margin-top: 28px; display: grid; gap: 40px; }
 .post time { color: var(--dim); font-size: 15px; } .post h2 { margin-top: 4px; } .post p { margin-top: 10px; font-size: 17px; white-space: pre-line; overflow-wrap: anywhere; user-select: text; } .post img { display: block; width: 100%; max-height: 320px; object-fit: cover; margin-top: 14px; clip-path: var(--notch); } .post .act { margin-top: 10px; }
+
+/* ---------- Сборка (admin.js) ---------- */
+#build h2 { margin: 44px 0 8px; color: var(--lamp); } #build .row { margin-top: 18px; } #build > label.set { margin-top: 28px; }
+.big { font-size: 17px !important; color: var(--bone) !important; } .set > p { flex: none; }
+.field { display: block; margin-top: 16px; color: var(--dim); font-size: 15px; } .field input, .invite input { display: block; width: 100%; height: 44px; margin-top: 6px; padding: 0 14px; color: var(--bone); font-size: 16px; background: var(--up); clip-path: var(--notch); user-select: text; } .field input:focus, .invite input:focus { background: var(--up2); }
+.bad-list, .warn-list { padding-left: 18px; border-left: 4px solid var(--bad); margin-top: 28px; } .warn-list { border-color: var(--lamp); } #build .bad-list h2, #build .warn-list h2 { margin-top: 0; } #build .bad-list h2 { color: var(--bad); } .bad-list p, .warn-list p { margin: 6px 0; } .bad-list .act { margin-top: 8px; }
+.one summary { display: flex; align-items: baseline; gap: 10px; padding: 11px 0; list-style: none; } .one summary b { font-size: 17px; font-weight: 600; } .one summary span { color: var(--dim); font-size: 15px; overflow-wrap: anywhere; } .one summary em { margin-left: auto; font-style: normal; font-weight: 550; color: var(--lamp); } .one summary:hover b { color: var(--lamp); }
+.one[open] { padding-bottom: 20px; } .one p { color: var(--dim); font-size: 15px; } .one .pick { width: max-content; margin-top: 12px; } .one > .act { margin-top: 14px; } .journal { margin-top: 44px; } .journal p { padding: 3px 0; }
+.invite { display: flex; gap: 12px; margin-top: 12px; } .invite input { margin: 0; width: 220px; height: auto; }
+.up { padding: 8px 0; } #b-up:not(:empty) { margin-top: 20px; } .up p { display: flex; justify-content: space-between; gap: 20px; } .up span { color: var(--dim); text-align: right; } .up.ok span { color: var(--wisp); } .up.error span { color: var(--bad); } .up i { display: block; height: 4px; margin-top: 6px; background: linear-gradient(90deg, var(--lamp) calc(var(--v) * 100%), var(--up2) 0); }
+.drop { position: fixed; z-index: 35; inset: 0; display: grid; place-content: center; text-align: center; background: rgb(14 10 24 / .82); } .drop h2 { font-size: 56px; } .drop::before { content: ""; position: absolute; inset: 24px; border: 4px dashed var(--lamp); }
 
 /* ---------- За порталом: игра запускается, обновление ---------- */
 .gate { position: fixed; z-index: 15; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: #57299e; overflow: hidden; animation: fade .35s; }

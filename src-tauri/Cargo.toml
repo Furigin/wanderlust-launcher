@@ -35,6 +35,7 @@ rfd = { version = "0.15", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "http2"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "process", "time", "io-util", "net", "sync"] }
 futures-util = "0.3"
+bytes = "1"
 # Контрольные суммы
 sha2 = "0.10"
 sha1 = "0.10"
@@ -44,7 +45,7 @@ uuid = "1"
 zip = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography"] }
 
 # Меньше размер exe: его качает каждый игрок при каждом обновлении
 [profile.release]
