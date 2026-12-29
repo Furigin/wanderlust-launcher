@@ -155,8 +155,11 @@ pub struct Sent {
     pub text: String,
 }
 
-/// Собирает jar из выбранного. Серверные папки пропускаем: игрокам их файлы не нужны
-pub fn collect(paths: &[PathBuf]) -> Vec<PathBuf> {
+/// Что загружать: сам файл и, если это настройки, путь в папке игры (config/...)
+pub type Pick = (PathBuf, Option<String>);
+
+/// Собирает jar и папку config из выбранного. Серверные папки пропускаем: игрокам их файлы не нужны
+pub fn collect(paths: &[PathBuf]) -> Vec<Pick> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {
@@ -164,23 +167,31 @@ pub fn collect(paths: &[PathBuf]) -> Vec<PathBuf> {
             if name.contains("ТОЛЬКО-НА-СЕРВЕР") {
                 continue;
             }
+            if name == "CONFIG" {
+                crate::files::walk(p, &mut |f, _| {
+                    if let Ok(rel) = f.strip_prefix(p) {
+                        out.push((f.to_path_buf(), Some(format!("config/{}", rel.to_string_lossy().replace('\\', "/")))));
+                    }
+                });
+                continue;
+            }
             let mut inside: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
             inside.sort();
             out.extend(collect(&inside));
         } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")) {
-            out.push(p.clone());
+            out.push((p.clone(), None));
         }
     }
     out
 }
 
 /// Загружает файлы в черновик по одному. mods: моды черновика, какими их видит человек (чтобы не затереть чужую правку)
-pub async fn upload(files: Vec<PathBuf>, mods: &[Value], tell: &(dyn Fn(&Sent) + Send + Sync)) -> usize {
+pub async fn upload(files: Vec<Pick>, mods: &[Value], tell: &(dyn Fn(&Sent) + Send + Sync)) -> usize {
     let mut good = 0;
-    for path in files {
-        let mut s = Sent { file: path.file_name().unwrap_or_default().to_string_lossy().into_owned(), ..Default::default() };
+    for (path, config) in files {
+        let mut s = Sent { file: config.clone().unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned()), ..Default::default() };
         tell(&s);
-        match upload_one(&path, mods, &mut s, tell).await {
+        match upload_one(&path, config.is_some(), mods, &mut s, tell).await {
             Ok(result) => {
                 s.result = result;
                 good += usize::from(result == "ok");
@@ -196,24 +207,26 @@ pub async fn upload(files: Vec<PathBuf>, mods: &[Value], tell: &(dyn Fn(&Sent) +
     good
 }
 
-async fn upload_one(path: &Path, mods: &[Value], s: &mut Sent, tell: &(dyn Fn(&Sent) + Send + Sync)) -> Result<&'static str> {
+async fn upload_one(path: &Path, config: bool, mods: &[Value], s: &mut Sent, tell: &(dyn Fn(&Sent) + Send + Sync)) -> Result<&'static str> {
     if path.metadata()?.len() > BIGGEST {
         return Err(Trouble::new("jar", "Слишком большой", "Файл больше 200 МБ.", &[]).into());
     }
     let (p, name) = (path.to_path_buf(), s.file.clone());
     let (m, data) = tokio::task::spawn_blocking(move || {
         let data = std::fs::read(&p)?;
-        Ok::<_, anyhow::Error>((jar::inspect(&name, &data)?, bytes::Bytes::from(data)))
+        let m = if config { json!({ "kind": "config", "id": name.to_lowercase().replace('/', "."), "name": name, "version": "", "file": name, "sha": net::hash_bytes(net::Algo::Sha256, &data) }) } else { serde_json::to_value(jar::inspect(&name, &data)?)? };
+        Ok::<_, anyhow::Error>((m, bytes::Bytes::from(data)))
     })
     .await??;
-    (s.name, s.total) = (format!("{} {}", m.name, m.version), data.len() as u64);
+    let word = |k: &str| m[k].as_str().unwrap_or_default();
+    (s.name, s.total) = (format!("{} {}", word("name"), word("version")).trim().to_string(), data.len() as u64);
     tell(s);
-    let was = mods.iter().find(|x| x["id"] == m.id.as_str());
-    if was.is_some_and(|w| w["sha"] == m.sha.as_str()) {
+    let was = mods.iter().find(|x| x["id"] == m["id"]);
+    if was.is_some_and(|w| w["sha"] == m["sha"]) {
         return Ok("same");
     }
 
-    let at = format!("/admin/files/{}", m.sha);
+    let at = format!("/admin/files/{}", word("sha"));
     let have = api("GET", &at, None).await?;
     if have["done"] != true {
         let got: Vec<u64> = have["have"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
@@ -326,12 +339,12 @@ mod tests {
     #[test]
     fn server_only_folders_are_skipped() {
         let dir = std::env::temp_dir().join(format!("wl-collect-{}", std::process::id()));
-        for f in ["mods/a.jar", "ТОЛЬКО-НА-СЕРВЕР/b.jar", "только на сервер (сценарии)/c.jar", "mods/readme.txt"] {
+        for f in ["mods/a.jar", "config/sub/x.toml", "ТОЛЬКО-НА-СЕРВЕР/b.jar", "только на сервер (сценарии)/c.jar", "mods/readme.txt"] {
             let p = dir.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "x").unwrap();
         }
-        assert_eq!(collect(&[dir.clone()]), [dir.join("mods/a.jar")]);
+        assert_eq!(collect(&[dir.clone()]), [(dir.join("config/sub/x.toml"), Some("config/sub/x.toml".into())), (dir.join("mods/a.jar"), None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

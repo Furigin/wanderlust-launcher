@@ -94,6 +94,18 @@ try {
   ok("помощник опубликовал №2", p2.s === 200 && p2.j.live.n === 2 && p2.j.live.who === "Помощник", p2.j);
   ok("мод по желанию помечен", String((await call(null, "GET", "/pack/mods/bb.pw.toml")).j).includes("optional = true"));
 
+  console.log("Файлы настроек");
+  const conf = Buffer.from("showLoadWarnings = false\n"), cfg = (file, data = conf) => call(owner, "POST", "/admin/mods", { mod: { kind: "config", file, sha: sha(data) }, seen: "" });
+  await send(owner, conf);
+  ok("настройки добавились", (await cfg("config/neoforge-client.toml")).s === 200);
+  const odd = ["config/../options.txt", "options.txt", "config/x.jar", "config/x.exe", "/config/x.toml", "config\\x.toml", "config/a/../../x.toml", "config/.hidden.toml", "mods/x.toml", "config/a./x.toml"];
+  ok("чужие пути и программы не проходят", (await Promise.all(odd.map((f) => cfg(f)))).every((r) => r.s === 400));
+  ok("игрокам ещё не видно", (await call(null, "GET", "/pack/config/neoforge-client.toml")).s === 404 && (await call(ilya, "GET", "/draft/config/neoforge-client.toml")).s === 200);
+  ok("по желанию не сделать", (await call(owner, "POST", "/admin/mods/config.neoforge-client.toml", { mode: "optional", seen: await stamp(owner, "config.neoforge-client.toml") })).s === 400);
+  const dIndex = String((await call(ilya, "GET", "/draft/index.toml")).j);
+  ok("в паке обычный файл с верной суммой", dIndex.includes(`file = "config/neoforge-client.toml"\nhash = "${sha(conf)}"\n`) && !dIndex.includes("config.neoforge-client.toml.pw"));
+  await call(owner, "DELETE", `/admin/mods/config.neoforge-client.toml?seen=${await stamp(owner, "config.neoforge-client.toml")}`);
+
   console.log("Откат и отзыв");
   const back = await call(owner, "POST", "/admin/restore", { n: 1, live: 2 });
   ok("вернул №1 одной кнопкой", back.s === 200 && back.j.live.n === 3 && String((await call(null, "GET", "/pack/mods/aa.pw.toml")).j).includes(sha(a1)), back.j);

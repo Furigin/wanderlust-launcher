@@ -16,6 +16,9 @@ const PIECE = 1 << 20;                              // файл лежит ку�
 const ROOM = 900 * PIECE, BIGGEST = 200 * PIECE;    // на бесплатном тарифе у объекта 1 ГБ
 const HEX = /^[0-9a-f]{64}$/, KEY = /^wl_[A-Za-z0-9_-]{43}$/, ID = /^[a-z][a-z0-9_.-]{1,63}$/;
 
+// Настройки модов: только обычные текстовые файлы и только внутри config
+const CONFIG = /^config(\/[A-Za-z0-9а-яА-ЯёЁ_+][A-Za-z0-9а-яА-ЯёЁ _.+-]{0,80}){1,6}\.(toml|json|json5|cfg|properties|txt|snbt)$/;
+
 const json = (data, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const sha = async (data) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? new TextEncoder().encode(data) : data))].map((b) => b.toString(16).padStart(2, "0")).join("");
 class Refuse extends Error { constructor(status, text, more) { super(text); this.status = status; this.more = more; } }
@@ -58,14 +61,14 @@ export class Pack extends DurableObject {
   async fetch(request) {
     try {
       const url = new URL(request.url), path = decodeURIComponent(url.pathname).split("/").slice(1), read = request.method === "GET" || request.method === "HEAD";
-      if (path[0] === "pack" && read) return await this.pack(url, path.slice(1), this.live().mods, "/files");
+      if (path[0] === "pack" && read) return await this.pack(url, path.slice(1), this.live().mods, "/files", request);
       if (path[0] === "files" && read) {
         // Игрок мог начать качать прошлую сборку, поэтому файлы всех сохранённых сборок открыты. Черновик нет
         if (!this.snaps().some((s) => s.mods.some((m) => m.sha === path[1] && m.mode !== "off"))) throw new Refuse(404, "Нет такого файла");
         return this.file(request, path[1]);
       }
       const me = await this.who(request);
-      if (path[0] === "draft" && read) return path[1] === "files" ? this.file(request, path[2]) : await this.pack(url, path.slice(1), this.draft().mods, "/draft/files");
+      if (path[0] === "draft" && read) return path[1] === "files" ? this.file(request, path[2]) : await this.pack(url, path.slice(1), this.draft().mods, "/draft/files", request);
       if (path[0] === "admin") return json(await this.admin(request, me, path[1], path.slice(2), url.searchParams));
       throw new Refuse(404, "Нет такого адреса");
     } catch (e) {
@@ -87,11 +90,15 @@ export class Pack extends DurableObject {
   }
 
   // ---------- Пак для лаунчера ----------
-  async pack(url, path, mods, files) {
-    const list = mods.filter((m) => m.mode !== "off").sort((a, b) => a.id < b.id ? -1 : 1);
+  async pack(url, path, mods, files, request) {
+    // Файл настроек лежит в паке как есть, под своим путём
+    const conf = mods.filter((m) => m.kind === "config" && m.mode !== "off").sort((a, b) => a.id < b.id ? -1 : 1);
+    if (path[0] === "config") return this.file(request, conf.find((c) => c.file === path.join("/"))?.sha);
+    const list = mods.filter((m) => m.kind !== "config" && m.mode !== "off").sort((a, b) => a.id < b.id ? -1 : 1);
     const toml = (m) => `name = ${quote(m.name)}\nfilename = ${quote(m.file)}\nside = "both"\n` + (m.mode === "optional" ? `\n[option]\noptional = true\ndefault = false\ndescription = ${quote(m.about || "")}\n` : "")
       + `\n[download]\nurl = ${quote(`${url.origin}${files}/${m.sha}/${encodeURIComponent(m.file)}`)}\nhash-format = "sha256"\nhash = "${m.sha}"\nsize = ${m.size}\n`;
-    const index = async () => 'hash-format = "sha256"\n' + (await Promise.all(list.map(async (m) => `\n[[files]]\nfile = "mods/${m.id}.pw.toml"\nhash = "${await sha(toml(m))}"\nmetafile = true\n`))).join("");
+    const index = async () => 'hash-format = "sha256"\n' + (await Promise.all(list.map(async (m) => `\n[[files]]\nfile = "mods/${m.id}.pw.toml"\nhash = "${await sha(toml(m))}"\nmetafile = true\n`))).join("")
+      + conf.map((c) => `\n[[files]]\nfile = ${quote(c.file)}\nhash = "${c.sha}"\n`).join("");
     const one = path[0] === "mods" && list.find((m) => `${m.id}.pw.toml` === path[1]);
     const text = one ? toml(one)
       : path[0] === "index.toml" ? await index()
@@ -138,7 +145,7 @@ export class Pack extends DurableObject {
     const draft = this.draft(), live = this.live(), server = this.doc("server", null);
     return { me, rev: draft.rev, mods: draft.mods, game: this.game(), changes: changes(live.mods, draft.mods), problems: problems(draft.mods, this.game(), server),
       live: live.n ? { n: live.n, at: live.at, who: live.who, note: live.note } : null,
-      history: this.snaps().map(({ mods, ...s }) => ({ ...s, count: mods.filter((m) => m.mode !== "off").length })),
+      history: this.snaps().map(({ mods, ...s }) => ({ ...s, count: mods.filter((m) => m.kind !== "config" && m.mode !== "off").length })),
       server: server && { at: server.at, who: server.who, count: server.mods.length },
       log: this.sql.exec("SELECT at, who, what FROM log ORDER BY n DESC LIMIT 40").toArray(),
       people: me.owner ? this.sql.exec("SELECT name, at, seen FROM people ORDER BY at").toArray() : undefined };
@@ -157,7 +164,8 @@ export class Pack extends DurableObject {
   add(me, { mod, seen }) {
     const f = HEX.test(mod?.sha || "") && this.one("SELECT size FROM file WHERE sha = ? AND done = 1", mod.sha);
     if (!f) throw new Refuse(400, "Сначала загрузи сам файл");
-    if (!ID.test(mod.id || "")) throw new Refuse(400, "У мода странный id");
+    if (mod.kind === "config") return this.addConfig(me, mod, f.size, seen);
+    if (!ID.test(mod.id || "") || mod.id.includes(".")) throw new Refuse(400, "У мода странный id");
     const file = String(mod.file || "");
     if (!/^[^\\/:*?"<>|\u0000-\u001f]{1,150}\.jar$/i.test(file) || file.startsWith(".")) throw new Refuse(400, "Плохое имя файла");
     const list = (v, map) => (Array.isArray(v) ? v : []).slice(0, 300).map(map);
@@ -169,9 +177,16 @@ export class Pack extends DurableObject {
     if (twin) throw new Refuse(400, `Файл с таким именем уже есть, это ${twin.name}`);
     return this.change(me, clean.id, seen, (was) => ({ mode: "on", about: "", ...was, ...clean }), (was, now) => was ? `${now.name}: ${was.version} → ${now.version}` : `добавил ${now.name} ${now.version}`);
   }
+  /** Файл настроек. id делаем из пути: у модов точек в id не бывает, поэтому они не пересекутся */
+  addConfig(me, { file, sha, note }, size, seen) {
+    if (!CONFIG.test(file || "") || /\.\.|[ .]\//.test(file)) throw new Refuse(400, "Такой файл настроек положить нельзя");
+    if (size > PIECE) throw new Refuse(400, "Файл настроек больше 1 МБ");
+    const id = file.toLowerCase().replaceAll("/", ".");
+    return this.change(me, id, seen, (was) => ({ mode: "on", about: "", ...was, kind: "config", id, name: file, version: "", file, sha, size, note: cut(note, 200), gives: [], needs: [] }), (was) => `${was ? "обновил" : "добавил"} настройки ${file}`);
+  }
   edit(me, id, { seen, mode, about, note }) {
     if (mode !== undefined && !["on", "optional", "off"].includes(mode)) throw new Refuse(400, "Нет такого режима");
-    return this.change(me, id, seen, (was) => { if (!was) throw new Refuse(404, "Этот мод уже удалили"); return { ...was, ...(mode && { mode }), ...(about !== undefined && { about: cut(about, 300) }), ...(note !== undefined && { note: cut(note, 200) }) }; },
+    return this.change(me, id, seen, (was) => { if (!was) throw new Refuse(404, "Этот мод уже удалили"); if (was.kind === "config" && mode === "optional") throw new Refuse(400, "Настройки по желанию не бывают"); return { ...was, ...(mode && { mode }), ...(about !== undefined && { about: cut(about, 300) }), ...(note !== undefined && { note: cut(note, 200) }) }; },
       (was, now) => mode && mode !== was.mode ? `${now.name}: ${{ on: "всем", optional: "по желанию", off: "выключен" }[mode]}` : `${now.name}: поправил описание`);
   }
   remove(me, id, seen) { return this.change(me, id, seen, () => null, (was) => `убрал ${was?.name} ${was?.version}`); }

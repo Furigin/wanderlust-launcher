@@ -69,9 +69,9 @@ export function changes(now, draft) {
   const a = new Map(now.map((m) => [m.id, m])), b = new Map(draft.map((m) => [m.id, m])), out = [];
   for (const m of draft) {
     const o = a.get(m.id);
-    if (!o) { if (m.mode !== "off") out.push({ id: m.id, name: m.name, what: "add", to: m.version, who: m.who, at: m.at, note: m.note }); }
-    else if (o.sha !== m.sha || o.mode !== m.mode || o.about !== m.about) out.push({ id: m.id, name: m.name, what: o.sha !== m.sha ? "file" : o.mode !== m.mode ? "mode" : "about", from: o.version, to: m.version, mode: m.mode, was: o.mode, who: m.who, at: m.at, note: m.note });
+    if (!o) { if (m.mode !== "off") out.push({ id: m.id, name: m.name, what: "add", kind: m.kind, to: m.version, who: m.who, at: m.at, note: m.note }); }
+    else if (o.sha !== m.sha || o.mode !== m.mode || o.about !== m.about) out.push({ id: m.id, name: m.name, kind: m.kind, what: o.sha !== m.sha ? "file" : o.mode !== m.mode ? "mode" : "about", from: o.version, to: m.version, mode: m.mode, was: o.mode, who: m.who, at: m.at, note: m.note });
   }
-  for (const o of now) if (!b.has(o.id) && o.mode !== "off") out.push({ id: o.id, name: o.name, what: "remove", from: o.version });
+  for (const o of now) if (!b.has(o.id) && o.mode !== "off") out.push({ id: o.id, name: o.name, kind: o.kind, what: "remove", from: o.version });
   return out;
 }
